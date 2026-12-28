@@ -88,7 +88,7 @@ def _command_paths(slicer):
     return python_slicer, total_segmentator
 
 
-def _expected_labels(task_name):
+def _class_map(task_name):
     try:
         from totalsegmentator.map_to_binary import class_map
     except Exception as exc:
@@ -100,7 +100,116 @@ def _expected_labels(task_name):
             "Installed TotalSegmentator does not define a class map for task %r."
             % task_name
         )
-    return [str(name) for name in class_map[task_name].values()]
+    return class_map[task_name]
+
+
+def _expected_labels(task_name):
+    return [str(name) for name in _class_map(task_name).values()]
+
+
+_MULTILABEL_TASKS = {
+    "total", "craniofacial_structures", "headneck_bones_vessels",
+    "head_glands_cavities", "brain_structures",
+}
+_MULTILABEL_FILE = "labels.nii.gz"
+
+
+class _MultilabelPrediction:
+    """Keep a single read-only KJI array alive until the task is consumed."""
+
+    def __init__(self, data, codes):
+        data.setflags(write=False)
+        self.data = data
+        self.codes = codes
+
+
+def prediction_items(source):
+    """Return machine IDs and names, including terminology names on legacy nodes."""
+    if isinstance(source, _MultilabelPrediction):
+        return tuple((name, name) for name in source.codes)
+    segmentation = source.GetSegmentation()
+    items = []
+    for index in range(segmentation.GetNumberOfSegments()):
+        label = segmentation.GetNthSegmentID(index)
+        items.append((label, segmentation.GetSegment(label).GetName()))
+    return tuple(items)
+
+
+def prediction_mask(slicer, volume, source, label):
+    """Return an independent boolean mask in Slicer array order."""
+    if isinstance(source, _MultilabelPrediction):
+        return source.data == source.codes[label]
+    return slicer.util.arrayFromSegmentBinaryLabelmap(source, label, volume).astype(bool)
+
+
+def release_prediction(slicer, source):
+    if isinstance(source, _MultilabelPrediction):
+        source.data = None
+    else:
+        slicer.mrmlScene.RemoveNode(source)
+
+
+def _audit_multilabel(output_dir, task_name, expected_labels, dimensions, affine):
+    """Read once, verify geometry and label identities, then count in bounded slabs."""
+    import nibabel as nib
+    import xml.etree.ElementTree as ET
+
+    audit = {
+        "output_format": "multilabel-v1", "expected": expected_labels,
+        "generated": [], "missing": [], "zero_voxel": [], "invalid": [],
+        "optional_missing": [], "complete": False,
+    }
+    try:
+        image = nib.load(os.path.join(output_dir, _MULTILABEL_FILE))
+        if image.shape != tuple(dimensions) or len(image.shape) != 3:
+            raise ValueError("dimensions %s != %s" % (image.shape, dimensions))
+        if not np.allclose(image.affine, affine, atol=1e-4, rtol=0):
+            raise ValueError("NIfTI affine does not match the CT reference")
+        if (image.get_data_dtype().kind not in "iu"
+                or image.dataobj.slope != 1 or image.dataobj.inter != 0):
+            raise ValueError("expected unscaled integer label IDs")
+
+        # TotalSegmentator embeds its ID-to-name table in a Caret extension.
+        # Never infer numeric IDs from dictionary or subset iteration order.
+        mapping = _class_map(task_name)
+        codes = {}
+        for extension in image.header.extensions:
+            if extension.get_code() != 0:
+                continue
+            xml = extension.get_content()
+            if b"<CaretExtension" not in xml:
+                continue
+            for entry in ET.fromstring(xml).findall("./VolumeInformation/LabelTable/Label"):
+                code = int(entry.attrib["Key"])
+                name = entry.text
+                if not name or code <= 0 or mapping.get(code) != name or name in codes:
+                    raise ValueError("unexpected or duplicate label %s (%s)" % (name, code))
+                codes[name] = code
+        missing = [name for name in expected_labels if name not in codes]
+        optional = _OPTIONAL_MISSING_LABELS.get(task_name, ())
+        audit["missing"] = missing
+        audit["optional_missing"] = sorted(set(missing) & set(optional))
+        if not codes or set(missing) - set(optional):
+            raise ValueError("missing or incomplete TotalSegmentator label table")
+
+        # Both grids are IJK in RAS. Transpose only the array axes, never
+        # resample or flip the anatomy according to patient orientation.
+        data = np.asanyarray(image.dataobj).transpose(2, 1, 0)
+        counts = np.zeros(max(codes.values()) + 1, dtype=np.int64)
+        for start in range(0, len(data), 8):
+            slab = data[start:start + 8]
+            if slab.min() < 0 or slab.max() >= len(counts):
+                raise ValueError("unknown voxel label ID")
+            counts += np.bincount(slab.ravel().astype(np.intp, copy=False), minlength=len(counts))
+        if set(np.flatnonzero(counts)) - set(codes.values()) - {0}:
+            raise ValueError("voxel label ID missing from label table")
+        audit["generated"] = [name for name in expected_labels if name in codes]
+        audit["zero_voxel"] = [name for name in audit["generated"] if not counts[codes[name]]]
+        audit["complete"] = True
+        return audit, _MultilabelPrediction(data, codes)
+    except Exception as exc:
+        audit["invalid"].append("%s (%s)" % (_MULTILABEL_FILE, exc))
+        return audit, None
 
 
 def _audit_output_directory(
@@ -195,16 +304,26 @@ def _task_cache_directory(
                 and manifest.get("versions") == versions
                 and saved_settings == prediction_settings
             ):
-                audit = _audit_output_directory(
-                    output_dir, expected_labels, dimensions, affine,
-                    _OPTIONAL_MISSING_LABELS.get(task_name, ())
-                )
+                prediction = None
+                if manifest.get("output_format") == "multilabel-v1":
+                    audit, prediction = _audit_multilabel(
+                        output_dir, task_name, expected_labels, dimensions, affine
+                    )
+                elif "output_format" not in manifest:
+                    audit = _audit_output_directory(
+                        output_dir, expected_labels, dimensions, affine,
+                        _OPTIONAL_MISSING_LABELS.get(task_name, ())
+                    )
+                else:
+                    continue
                 audit["required_nonzero_labels"] = sorted(settings.get("required_nonzero_labels", ()))
                 audit["required_zero_voxel"] = sorted(
                     set(audit["required_nonzero_labels"]) & set(audit["zero_voxel"])
                 )
                 if audit["complete"] and not audit["required_zero_voxel"]:
                     audit["completed"] = True
+                    if prediction is not None:
+                        audit["_prediction"] = prediction
                     return output_dir, audit
         except (OSError, ValueError, json.JSONDecodeError):
             continue
@@ -352,6 +471,10 @@ def _run_cli_task(
         raise ValueError("Unsupported TotalSegmentator quality setting: %s" % quality)
     if higher_order_resampling:
         command.append("--higher_order_resampling")
+    multilabel = task_name in _MULTILABEL_TASKS
+    if multilabel:
+        command[command.index("-o") + 1] = os.path.join(task_output_dir, _MULTILABEL_FILE)
+        command.append("--ml")
     print(
         "TotalSegmentator %s %s %s; nr_thr_resamp=%d, nr_thr_saving=%d, "
         "quality=%s, requested_device=%s, effective_device=%s, "
@@ -376,7 +499,7 @@ def _run_cli_task(
             task_name,
             volume.GetName(),
             volume.GetID(),
-            task_output_dir,
+            command[command.index("-o") + 1],
             len(expected_labels),
         )
     )
@@ -432,10 +555,16 @@ def _run_cli_task(
             )
 
     update_progress("Checking %s output files and reference geometry..." % task_name)
-    audit = _audit_output_directory(
-        task_output_dir, expected_labels, image_dimensions, reference_affine,
-        _OPTIONAL_MISSING_LABELS.get(task_name, ())
-    )
+    prediction = None
+    if multilabel:
+        audit, prediction = _audit_multilabel(
+            task_output_dir, task_name, expected_labels, image_dimensions, reference_affine
+        )
+    else:
+        audit = _audit_output_directory(
+            task_output_dir, expected_labels, image_dimensions, reference_affine,
+            _OPTIONAL_MISSING_LABELS.get(task_name, ())
+        )
     audit.update(
         {
             "task": task_name,
@@ -503,6 +632,9 @@ def _run_cli_task(
                 os.path.join(task_output_dir, "task_audit.json"),
             )
         )
+    # Only pass the in-memory array to the consumer, never into the JSON manifest.
+    if prediction is not None:
+        audit["_prediction"] = prediction
     return task_output_dir, audit
 
 
@@ -576,6 +708,14 @@ def run_total_task(
         print("TotalSegmentator %s: optional teeth outputs missing (%s); continuing Bone without them." % (
             task_name, ", ".join(sorted(absent_optional))), flush=True)
         labels_to_import = [name for name in labels_to_import if name not in absent_optional]
+    prediction = audit.pop("_prediction", None)
+    if prediction is not None:
+        prediction.codes = {name: prediction.codes[name] for name in labels_to_import}
+        update_progress("Validated %s multilabel prediction (%d labels)." % (
+            task_name, len(prediction.codes)))
+        return prediction
+
+    # Existing per-label caches and tasks without --ml keep the Slicer importer.
     update_progress("Importing %s labels into Slicer..." % task_name)
     temp_name = slicer.mrmlScene.GenerateUniqueName(
         "_TS_Temporary_" + task_name

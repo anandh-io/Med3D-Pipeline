@@ -76,7 +76,9 @@ from .slicer_support import (
     validate_interpolated_ct,
     validate_original_ct,
 )
-from .totalsegmentator import group_total_label, run_total_task
+from .totalsegmentator import (
+    group_total_label, prediction_items, prediction_mask, release_prediction, run_total_task,
+)
 from .progress import elapsed_text, PipelineCancellation
 from .partition import partition_voxels, reconcile_support
 from .config import tasks
@@ -101,9 +103,9 @@ def _brainstem_mask(slicer, volume, update_progress, higher_order_resampling):
         required_nonzero_labels=(),
     )
     try:
-        return slicer.util.arrayFromSegmentBinaryLabelmap(raw, "brainstem", volume).astype(bool)
+        return prediction_mask(slicer, volume, raw, "brainstem")
     finally:
-        slicer.mrmlScene.RemoveNode(raw)
+        release_prediction(slicer, raw)
 
 
 def _body_segment_id(segmentation):
@@ -885,17 +887,13 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 updateProgress()
                 print("Starting internal-tissue extraction after body Hollow and largest-island steps...")
                 total_segmentation = run_total_task(
-                    # Keep the normal full-folder importer for the general task:
-                    # it is the established path that preserves the NIfTI
-                    # orientation/reference geometry exactly.
                     slicer, volume, "total", None, updateProgress,
                     total_quality, TS_CPU_ONLY,
                     higher_order_resampling=higher_order_resampling,
                 )
                 try:
-                    total_seg = total_segmentation.GetSegmentation()
-                    general_label_count = total_seg.GetNumberOfSegments()
-                    if general_label_count == 0:
+                    general_labels = prediction_items(total_segmentation)
+                    if not general_labels:
                         raise RuntimeError("General TotalSegmentator predictions are empty; no tissue outputs were committed.")
                     colors = SEGMENT_COLORS
                     bone_id = create_bone_from_totalsegmentator(
@@ -908,7 +906,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         _add_final_segment,
                         higher_order_resampling=higher_order_resampling,
                     )
-                    if total_seg.GetNumberOfSegments() != general_label_count:
+                    if prediction_items(total_segmentation) != general_labels:
                         raise RuntimeError("General prediction labels changed during Bone extraction. Tissue assembly stopped to prevent empty results.")
                     # Merge one final class at a time to limit temporary memory use.
                     # Only explicitly supported TotalSegmentator classes are imported.
@@ -919,13 +917,10 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                             continue
                         updateProgress("Combining general tissue labels: %s..." % group_name)
                         group_mask = np.zeros(ct.shape, dtype=bool)
-                        for segment_index in range(total_seg.GetNumberOfSegments()):
-                            source_id = total_seg.GetNthSegmentID(segment_index)
+                        for source_id, _ in general_labels:
                             if group_total_label(source_id) != group_name:
                                 continue
-                            source_mask = slicer.util.arrayFromSegmentBinaryLabelmap(
-                                total_segmentation, source_id, volume
-                            ).astype(bool)
+                            source_mask = prediction_mask(slicer, volume, total_segmentation, source_id)
                             group_mask |= source_mask
                             del source_mask
                         if group_name == TRACHEA_LABEL_NAME:
@@ -936,23 +931,19 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         del group_mask
                     # Preserve selected TotalSegmentator structures as their
                     # own final segments instead of merging/discarding them.
-                    for segment_index in range(total_seg.GetNumberOfSegments()):
-                        source_id = total_seg.GetNthSegmentID(segment_index)
+                    for source_id, _ in general_labels:
                         individual_name = group_total_label(source_id)
                         if (individual_name not in TOTAL_INDIVIDUAL_LABELS
                                 or individual_name in MOOSE_EXCLUSIVE_LABELS):
                             continue
-                        source_mask = slicer.util.arrayFromSegmentBinaryLabelmap(
-                            total_segmentation, source_id, volume
-                        ).astype(bool)
+                        source_mask = prediction_mask(slicer, volume, total_segmentation, source_id)
                         if np.any(source_mask):
                             _add_final_segment(individual_name, source_mask,
                                                SEGMENT_COLORS.get(individual_name, segment_color(individual_name)),
                                                visible=True)
                         del source_mask
                 finally:
-                    if slicer.mrmlScene.GetNodeByID(total_segmentation.GetID()):
-                        slicer.mrmlScene.RemoveNode(total_segmentation)
+                    release_prediction(slicer, total_segmentation)
                     del total_segmentation
                     gc.collect()
 
@@ -1005,17 +996,15 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         required_nonzero_labels=["trachea"],
                     )
                     try:
-                        trachea_seg = trachea_segmentation.GetSegmentation()
-                        trachea_id = ("trachea" if trachea_seg.GetSegment("trachea") is not None
-                                      else trachea_seg.GetSegmentIdBySegmentName("trachea"))
+                        trachea_id = next(
+                            (key for key, name in prediction_items(trachea_segmentation)
+                             if "trachea" in (key, name)), None
+                        )
                         if not trachea_id:
                             raise RuntimeError("TotalSegmentator did not return a trachea segment.")
-                        trachea_air_mask = slicer.util.arrayFromSegmentBinaryLabelmap(
-                            trachea_segmentation, trachea_id, volume
-                        ).astype(bool)
+                        trachea_air_mask = prediction_mask(slicer, volume, trachea_segmentation, trachea_id)
                     finally:
-                        if slicer.mrmlScene.GetNodeByID(trachea_segmentation.GetID()):
-                            slicer.mrmlScene.RemoveNode(trachea_segmentation)
+                        release_prediction(slicer, trachea_segmentation)
                         del trachea_segmentation
                         gc.collect()
                 occupied_before_air = np.zeros(ct.shape, dtype=bool)

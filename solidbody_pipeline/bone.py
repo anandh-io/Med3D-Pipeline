@@ -13,7 +13,7 @@ from .config import (
     segment_color,
     TOTAL_INDIVIDUAL_LABELS,
 )
-from .totalsegmentator import run_total_task
+from .totalsegmentator import prediction_items, prediction_mask, release_prediction, run_total_task
 from .moose import run_moose_tasks
 
 
@@ -95,10 +95,7 @@ def create_bone_from_totalsegmentator(
     core_bone_names = {name.lower(): name for name in MOOSE_EXCLUSIVE_LABELS}
     specialist_masks = {name: np.zeros(ct.shape, dtype=bool) for name in specialist_sources.values()}
     labels_used = set()
-    total_seg = total_segmentation.GetSegmentation()
-    for segment_index in range(total_seg.GetNumberOfSegments()):
-        source_id = total_seg.GetNthSegmentID(segment_index)
-        source_name = total_seg.GetSegment(source_id).GetName()
+    for source_id, source_name in prediction_items(total_segmentation):
         candidates = (source_id, source_name)
         label_name = next(
             (
@@ -120,16 +117,12 @@ def create_bone_from_totalsegmentator(
                 or (BONE_TOOL == "skeleton" and label_name in {item.lower() for item in MOOSE_EXCLUSIVE_LABELS}):
             continue
         if BONE_TOOL == "core" and label_name in {item.lower() for item in MOOSE_EXCLUSIVE_LABELS}:
-            source_mask = slicer.util.arrayFromSegmentBinaryLabelmap(
-                total_segmentation, source_id, volume
-            ).astype(bool)
+            source_mask = prediction_mask(slicer, volume, total_segmentation, source_id)
             canonical_name = core_bone_names[label_name]
             core_bone_masks[canonical_name] |= source_mask
             labels_used.add(canonical_name)
             continue
-        source_mask = slicer.util.arrayFromSegmentBinaryLabelmap(
-            total_segmentation, source_id, volume
-        ).astype(bool)
+        source_mask = prediction_mask(slicer, volume, total_segmentation, source_id)
         if source_mask.shape != ct.shape:
             raise RuntimeError(
                 "Bone label geometry does not match the CT: %s"
@@ -227,10 +220,7 @@ def create_bone_from_totalsegmentator(
                     "current SolidBody mapping does not include them: %s."
                     % (task_name, ", ".join(omitted_labels))
                 )
-            task_seg = task_segmentation.GetSegmentation()
-            for segment_index in range(task_seg.GetNumberOfSegments()):
-                source_id = task_seg.GetNthSegmentID(segment_index)
-                source_name = task_seg.GetSegment(source_id).GetName()
+            for source_id, source_name in prediction_items(task_segmentation):
                 candidates = (source_id, source_name)
                 label_name = next(
                     (
@@ -262,9 +252,7 @@ def create_bone_from_totalsegmentator(
                     continue
                 if task_name == "craniofacial_structures" and label_name in craniofacial_only:
                     craniofacial_present.add(label_name)
-                label_mask = slicer.util.arrayFromSegmentBinaryLabelmap(
-                    task_segmentation, source_id, volume
-                ).astype(bool)
+                label_mask = prediction_mask(slicer, volume, task_segmentation, source_id)
                 if label_mask.shape != ct.shape:
                     raise RuntimeError(
                         "TotalSegmentator label geometry does not match %s: %s"
@@ -320,13 +308,10 @@ def create_bone_from_totalsegmentator(
                         bone_mask |= label_mask
                     labels_used.add(label_name)
                 del label_mask
-            slicer.mrmlScene.RemoveNode(task_segmentation)
-            task_segmentation = None
+        finally:
+            release_prediction(slicer, task_segmentation)
+            del task_segmentation
             gc.collect()
-        except Exception:
-            slicer.mrmlScene.RemoveNode(task_segmentation)
-            gc.collect()
-            raise
 
     # Vertebrae, ribs, and sternum are supplied exclusively by MOOSE.  The
     # model configuration is checked by run_moose_tasks before any masks are

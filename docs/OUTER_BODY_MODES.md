@@ -11,9 +11,16 @@ only for compatibility with saved settings.
 
 After smoothing, the contour retracts through at most three exterior-connected
 air-like voxels (at or below -150 HU) per axial slice. This leaves enclosed
-cavities intact. The skin includes diagonal neighbors so it stays connected
-on sloping surfaces. A thin tip
-can belong entirely to Body. A scan boundary alone does not indicate skin, so
+cavities intact. Each inward layer uses face and edge neighbors to keep
+sloping surfaces connected. Corner-only neighbors count only when the
+distance from the voxel center to the shared corner is at most the smallest
+voxel spacing. For example, 1.16 x 1.16 x 2.5 mm CT uses 18 neighbors while
+1 mm isotropic CT uses 26. This reduces excess thickness on thick slices.
+A sloping surface can still span several pixels in one axial view.
+
+Fresh Body generation uses the CT spacing automatically. Resuming a saved
+result preserves its existing skin and tissue masks. A thin tip can belong
+entirely to Body. A scan boundary alone does not indicate skin, so
 the first and last acquired slices remain usable when the anatomy continues
 beyond the scan. Check the contour after smoothing, especially at the scalp,
 mouth, nose and any cropped anatomy. Skin is a geometric boundary, not a

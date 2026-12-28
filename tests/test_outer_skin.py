@@ -74,6 +74,38 @@ class OuterSkinTests(unittest.TestCase):
         self.np.testing.assert_array_equal(ndi.binary_fill_holes(skin), mask)
         self.assertFalse((skin & ~mask).any())
 
+    def test_thick_slices_release_corner_only_voxels_without_opening_the_shell(self):
+        from scipy import ndimage as ndi
+        z, y, x = self.np.ogrid[-12:13, -24:25, -24:25]
+        mask = (z / 10)**2 + (y / 20)**2 + (x / 20)**2 <= 1
+        old = mask & ~ndi.binary_erosion(mask, structure=ndi.generate_binary_structure(3, 3))
+        skin = self.body.create_fixed_voxel_skin_shell(mask, spacing_xyz=(1.16, 1.16, 2.5))
+        self.assertLess(skin.sum(), old.sum())
+        self.assertFalse((skin & ~old).any())
+        self.assertEqual(ndi.label(skin)[1], 1)
+        edges = ndi.generate_binary_structure(3, 2)
+        self.np.testing.assert_array_equal(ndi.binary_fill_holes(skin, structure=edges), mask)
+        self.assertTrue(skin[2, 24, 24])  # One-voxel tip.
+        self.assertTrue(skin[3, 24, 24])  # Edge contact supports the tip.
+        self.assertTrue(old[4, 17, 21])
+        self.assertFalse(skin[4, 17, 21])  # Only a distant corner touches air.
+        isotropic = self.body.create_fixed_voxel_skin_shell(mask, spacing_xyz=(1, 1, 1))
+        self.np.testing.assert_array_equal(isotropic, old)
+
+    def test_spacing_preserves_layer_count_on_flat_surfaces_and_cropped_ends(self):
+        mask = self.np.zeros((9, 15, 15), dtype=bool)
+        mask[:, 2:13, 2:13] = True
+        expected = mask.copy()
+        expected[:, 4:11, 4:11] = False
+        skin = self.body.create_fixed_voxel_skin_shell(mask, 2, (1, 1, 3))
+        self.np.testing.assert_array_equal(skin, expected)
+
+    def test_inner_skin_rejects_invalid_spacing(self):
+        mask = self.np.ones((3, 3, 3), dtype=bool)
+        for spacing in ((1, 1), (1, 1, 0), (1, -1, 1), (1, 1, float("nan")), (1, 1, float("inf"))):
+            with self.assertRaises(ValueError):
+                self.body.create_fixed_voxel_skin_shell(mask, spacing_xyz=spacing)
+
     def test_trim_overhang_preserves_enclosed_air_and_stops_at_tissue(self):
         envelope = self.np.zeros((9, 17, 23), dtype=bool)
         envelope[1:-1, 1:-1, 1:-1] = True

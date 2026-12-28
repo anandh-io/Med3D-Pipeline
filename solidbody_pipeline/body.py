@@ -61,17 +61,23 @@ def trim_exterior_air(envelope, ct):
     return fitted
 
 
-def create_fixed_voxel_skin_shell(solid_body_mask, layers=1):
-    """Reserve the surface inside the body, including thin tips and ridges."""
+def create_fixed_voxel_skin_shell(solid_body_mask, layers=1, spacing_xyz=(1., 1., 1.)):
+    """Reserve inward voxel layers with spacing-aware corner coverage."""
     if not isinstance(layers, (int, np.integer)) or isinstance(layers, bool) or layers < 1:
         raise ValueError("Skin layer count must be a positive integer.")
     body = np.asarray(solid_body_mask, dtype=bool)
-    # Cover edge and corner contacts too. Face-only erosion leaves diagonal
-    # sheets disconnected in Slicer's surface mesh. A cropped CT edge alone
-    # is not a skin surface.
+    spacing = np.asarray(spacing_xyz, dtype=float)
+    if spacing.shape != (3,) or not np.isfinite(spacing).all() or (spacing <= 0).any():
+        raise ValueError("Skin shell requires three positive finite voxel spacings.")
+    # Faces cover thin tips. Edges bridge the stair steps on sloping surfaces.
+    # A corner-only contact is half a voxel diagonal from the center. Reserve
+    # it only within one fine voxel width, avoiding extra depth on thick slices.
+    corner_distance = 0.5 * np.linalg.norm(spacing)
+    connectivity = 3 if corner_distance <= spacing.min() else 2
+    # A cropped CT edge alone is not a skin surface.
     envelope = ndi.binary_fill_holes(fill_axial_holes(body))
     interior = ndi.binary_erosion(
-        envelope, structure=ndi.generate_binary_structure(3, 3),
+        envelope, structure=ndi.generate_binary_structure(3, connectivity),
         iterations=int(layers), border_value=1,
     )
     return body & ~interior

@@ -44,7 +44,10 @@ try:
     assert [e[1].get("SmoothingMethod", e[0]) for e in effects] == ["MORPHOLOGICAL_OPENING", "JOINT_TAUBIN"], effects
     assert node.GetAttribute("SolidBody.SkinMode") == "voxels"
     assert node.GetAttribute("SolidBody.SkinDirection") == "inward"
-    np.testing.assert_array_equal(shell, p.create_fixed_voxel_skin_shell(solid | shell))
+    assert node.GetAttribute("SolidBody.SkinProfile") == "ct-edge-spacing-v2"
+    np.testing.assert_array_equal(
+        shell, p.create_fixed_voxel_skin_shell(solid | shell, spacing_xyz=ct.GetSpacing())
+    )
     assert node.GetSegmentation().GetConversionParameter("Smoothing factor") == "0.6"
     # Simulate an old Bone result with an exterior artifact and an interior correction.
     bone = np.zeros_like(solid)

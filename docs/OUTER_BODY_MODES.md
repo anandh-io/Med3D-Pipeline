@@ -9,7 +9,10 @@ the Body segment. Set **Inner skin (voxels)** to 1 for the default. Increasing
 it takes more layers from the interior. The old millimeter setting is retained
 only for compatibility with saved settings.
 
-The layer follows faces next to exterior background in the scan. A thin tip
+After smoothing, the contour retracts through at most three exterior-connected
+air-like voxels (at or below -150 HU) per axial slice. This leaves enclosed
+cavities intact. The skin includes diagonal neighbors so it stays connected
+on sloping surfaces. A thin tip
 can belong entirely to Body. A scan boundary alone does not indicate skin, so
 the first and last acquired slices remain usable when the anatomy continues
 beyond the scan. Check the contour after smoothing, especially at the scalp,

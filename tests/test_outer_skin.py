@@ -65,6 +65,40 @@ class OuterSkinTests(unittest.TestCase):
             self.np.testing.assert_array_equal(shell, expected)
             self.np.testing.assert_array_equal(mask, original)
 
+    def test_sloping_shell_is_face_connected_for_surface_generation(self):
+        from scipy import ndimage as ndi
+        z, y, x = self.np.ogrid[-18:19, -23:24, -26:27]
+        mask = (z / 16)**2 + (y / 21)**2 + (x / 24)**2 <= 1
+        skin = self.body.create_fixed_voxel_skin_shell(mask)
+        self.assertEqual(ndi.label(skin)[1], 1)
+        self.np.testing.assert_array_equal(ndi.binary_fill_holes(skin), mask)
+        self.assertFalse((skin & ~mask).any())
+
+    def test_trim_overhang_preserves_enclosed_air_and_stops_at_tissue(self):
+        envelope = self.np.zeros((9, 17, 23), dtype=bool)
+        envelope[1:-1, 1:-1, 1:-1] = True
+        ct = self.np.where(envelope, 40, -1000)
+        ct[:, 4:13, 1:3] = -700
+        ct[:, 6:11, 4:10] = -950
+        original = ct.copy()
+        fitted = self.body.trim_exterior_air(envelope, ct)
+        self.assertFalse(fitted[:, 4:13, 1:3].any())
+        self.assertTrue(fitted[1:-1, 4:13, 3:10].all())
+        self.assertFalse((fitted & ~envelope).any())
+        self.np.testing.assert_array_equal(ct, original)
+        skin = self.body.create_fixed_voxel_skin_shell(fitted)
+        self.assertTrue(skin[4, 8, 3])
+        self.assertFalse(skin[4, 8, 4])
+
+    def test_trim_cannot_drain_open_airway(self):
+        envelope = self.np.zeros((7, 21, 21), dtype=bool)
+        envelope[1:-1, 1:-1, 1:-1] = True
+        ct = self.np.where(envelope, 0, -1000)
+        ct[3, 10, 1:15] = -950
+        fitted = self.body.trim_exterior_air(envelope, ct)
+        self.assertTrue(fitted[3, 10, 4:15].all())
+        self.assertFalse(fitted[3, 10, 1:4].any())
+
     def test_cropped_scan_does_not_turn_the_entire_end_slice_into_skin(self):
         mask = self.np.zeros((8, 9, 9), dtype=bool)
         mask[:, 1:8, 1:8] = True

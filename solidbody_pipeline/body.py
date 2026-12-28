@@ -43,16 +43,35 @@ def build_external_body_envelope(mask, spacing_xyz, close_radius_mm, update=None
     return ndi.binary_fill_holes(envelope)
 
 
+def trim_exterior_air(envelope, ct):
+    """Retract smoothing overhangs at the visible CT boundary, never expand it."""
+    if envelope.shape != ct.shape or envelope.ndim != 3:
+        raise ValueError("Body and CT must share the same three-dimensional grid.")
+    fitted = np.empty_like(envelope, dtype=bool)
+    # Only follow low-HU voxels reachable from the outside in this axial
+    # plane. Bound the search so an open nostril cannot drain a whole airway.
+    # The CT intensity limit is independent of editable Air task settings.
+    for k, plane in enumerate(envelope):
+        outside = ndi.binary_dilation(~plane, mask=ct[k] <= -150, iterations=3)
+        fitted[k] = ~outside
+    # Remove fragments disconnected by trimming before the layer is extracted.
+    fitted, count = largest_island(fitted)
+    if not count:
+        raise RuntimeError("No body remains after fitting the outer contour to the CT.")
+    return fitted
+
+
 def create_fixed_voxel_skin_shell(solid_body_mask, layers=1):
     """Reserve the surface inside the body, including thin tips and ridges."""
     if not isinstance(layers, (int, np.integer)) or isinstance(layers, bool) or layers < 1:
         raise ValueError("Skin layer count must be a positive integer.")
     body = np.asarray(solid_body_mask, dtype=bool)
-    # Seal cavities before measuring depth. Only face-adjacent exterior voxels
-    # consume a layer. A cropped CT edge alone is not a skin surface.
+    # Cover edge and corner contacts too. Face-only erosion leaves diagonal
+    # sheets disconnected in Slicer's surface mesh. A cropped CT edge alone
+    # is not a skin surface.
     envelope = ndi.binary_fill_holes(fill_axial_holes(body))
     interior = ndi.binary_erosion(
-        envelope, structure=ndi.generate_binary_structure(3, 1),
+        envelope, structure=ndi.generate_binary_structure(3, 3),
         iterations=int(layers), border_value=1,
     )
     return body & ~interior

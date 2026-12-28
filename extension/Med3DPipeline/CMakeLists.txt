@@ -1,4 +1,4 @@
-set(MODULE_NAME Gen3DModel)
+set(MODULE_NAME Med3DPipeline)
 slicerMacroBuildScriptedModule(
   NAME ${MODULE_NAME}
   SCRIPTS ${MODULE_NAME}.py

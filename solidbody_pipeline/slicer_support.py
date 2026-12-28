@@ -651,6 +651,6 @@ def apply_segment_editor_effect(slicer, update_progress, effect_name, parameters
     getattr(update_progress, "check_cancelled", lambda: None)()
     started = time.monotonic()
     effect.self().onApply()
-    print("Gen3DModel effect: %s/%s took %.3f s" % (effect_name, operation, time.monotonic() - started), flush=True)
+    print("Med3D Pipeline effect: %s/%s took %.3f s" % (effect_name, operation, time.monotonic() - started), flush=True)
     slicer.app.processEvents()
     getattr(update_progress, "check_cancelled", lambda: None)()

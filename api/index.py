@@ -288,13 +288,14 @@ def get_monitor_ui_code():
     # the deployment/commit timestamp exposed by Vercel and only use the file
     # mtime for local development.
     updated = (
-        os.environ.get("GEN3D_UI_UPDATED_AT")
+        os.environ.get("MED3D_UI_UPDATED_AT")
+        or os.environ.get("GEN3D_UI_UPDATED_AT")
         or os.environ.get("VERCEL_GIT_COMMIT_COMMITTED_AT")
         or os.environ.get("VERCEL_DEPLOYMENT_CREATED_AT")
     )
     if not updated:
         updated = datetime.fromtimestamp(ui_path.stat().st_mtime, timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    return PlainTextResponse(source, headers={"Cache-Control": "no-store", "X-Gen3D-UI-Updated": updated})
+    return PlainTextResponse(source, headers={"Cache-Control": "no-store", "X-Med3D-UI-Updated": updated, "X-Gen3D-UI-Updated": updated})
 
 
 @app.get("/monitor/module.py", response_class=PlainTextResponse)
@@ -313,7 +314,7 @@ def get_monitor_installer():
 
 @app.get("/monitor/icon.png")
 def get_monitor_icon():
-    icon_path = Path(__file__).resolve().parents[1] / "extension/Gen3DMonitor/Resources/Icons/Gen3DMonitor.png"
+    icon_path = Path(__file__).resolve().parents[1] / "extension/Med3DStudio/Resources/Icons/Med3DStudio.png"
     return Response(icon_path.read_bytes(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
@@ -322,7 +323,7 @@ def get_monitor_svg_icon(icon_name: str):
     """Serve only the packaged custom monitor SVG icons."""
     if not icon_name.startswith("monitor_") or "/" in icon_name or "\\" in icon_name:
         raise HTTPException(status_code=404, detail="Icon not found")
-    icon_path = Path(__file__).resolve().parents[1] / "extension/Gen3DMonitor/Resources/Icons" / (icon_name + ".svg")
+    icon_path = Path(__file__).resolve().parents[1] / "extension/Med3DStudio/Resources/Icons" / (icon_name + ".svg")
     if not icon_path.is_file():
         raise HTTPException(status_code=404, detail="Icon not found")
     return Response(icon_path.read_bytes(), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
@@ -331,10 +332,10 @@ def get_monitor_svg_icon(icon_name: str):
 @app.get("/monitor/extension.zip", include_in_schema=False)
 @app.get("/monitor/extension/download")
 def download_monitor_extension():
-    """Build and download the current standalone Gen3DMonitor extension."""
+    """Build and download the current standalone Med3D Studio extension."""
     from api.hosting import monitor_extension_zip
     return Response(monitor_extension_zip(), media_type="application/zip", headers={
-        "Content-Disposition": 'attachment; filename="Gen3DMonitor-extension.zip"',
+        "Content-Disposition": 'attachment; filename="Med3DStudio-extension.zip"',
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
     })
@@ -416,17 +417,17 @@ def get_ui_code():
     source = Path(__file__).with_name("ui.py").read_text(encoding="utf-8")
     header = "import json\nMETADATA = json.loads(" + repr(json.dumps(metadata())) + ")\n"
     exporter = Path(__file__).with_name("dataset_export.py").read_text(encoding="utf-8")
-    header += "_dataset_namespace = {}\nexec(compile(" + repr(exporter) + ", '<Gen3DModel dataset export>', 'exec'), _dataset_namespace)\n"
+    header += "_dataset_namespace = {}\nexec(compile(" + repr(exporter) + ", '<Med3D Pipeline dataset export>', 'exec'), _dataset_namespace)\n"
     header += "DATASET_EXPORT = _dataset_namespace['export_dataset']\nDATASET_INSPECT = _dataset_namespace['inspect_dataset']\n"
     header += "DATASET_PATIENT_ID = _dataset_namespace['normalize_patient_id']\n"
     header += "DATASET_NEXT_NUMBER = _dataset_namespace['suggest_patient_number']\n"
     header += "DATASET_SUGGEST_ID = _dataset_namespace['suggest_patient_id']\n"
     rtstruct = (Path(__file__).resolve().parents[1] / "solidbody_pipeline/rtstruct.py").read_text(encoding="utf-8")
-    header += "_rtstruct_namespace = {}\nexec(compile(" + repr(rtstruct) + ", '<Gen3DModel RTSTRUCT>', 'exec'), _rtstruct_namespace)\n"
+    header += "_rtstruct_namespace = {}\nexec(compile(" + repr(rtstruct) + ", '<Med3D Pipeline RTSTRUCT>', 'exec'), _rtstruct_namespace)\n"
     header += "FIND_RTSTRUCT_GTV = _rtstruct_namespace['find_rtstruct_gtv']\n"
     pseudonymization = Path(__file__).with_name("dicom_pseudonymization.py").read_text(encoding="utf-8")
-    header += "_pseudonymization_namespace = {'__name__': 'gen3d_dicom_pseudonymization'}\n"
-    header += "exec(compile(" + repr(pseudonymization) + ", '<Gen3DModel DICOM pseudonymization>', 'exec'), _pseudonymization_namespace)\n"
+    header += "_pseudonymization_namespace = {'__name__': 'med3d_dicom_pseudonymization'}\n"
+    header += "exec(compile(" + repr(pseudonymization) + ", '<Med3D Pipeline DICOM pseudonymization>', 'exec'), _pseudonymization_namespace)\n"
     header += "_pseudonymization_namespace['DICOM_WORKER_SOURCE'] = " + repr(pseudonymization) + "\n"
     header += "SHOW_DICOM_DECRYPTION = _pseudonymization_namespace['show_decryption']\n"
     header += "SHOW_PSEUDONYMIZATION = _pseudonymization_namespace['show_pseudonymization']\n"
@@ -448,7 +449,7 @@ def get_module():
 @app.get("/icon.png")
 def get_icon():
     from api.hosting import ROOT
-    return Response((ROOT / "extension/Gen3DModel/Resources/Icons/Gen3DModel.png").read_bytes(), media_type="image/png")
+    return Response((ROOT / "extension/Med3DPipeline/Resources/Icons/Med3DPipeline.png").read_bytes(), media_type="image/png")
 
 
 download_auth = HTTPBasic(auto_error=False)
@@ -457,19 +458,19 @@ download_auth = HTTPBasic(auto_error=False)
 @app.get("/extension.zip", include_in_schema=False)
 @app.get("/extension/download")
 def download_extension(credentials: HTTPBasicCredentials | None = Depends(download_auth)):
-    challenge = {"WWW-Authenticate": 'Basic realm="Gen3DModel download", charset="UTF-8"',
+    challenge = {"WWW-Authenticate": 'Basic realm="Med3D Pipeline download", charset="UTF-8"',
                  "Cache-Control": "no-store"}
     if credentials is None:
         raise HTTPException(401, "Enter the download username and API key as password.", headers=challenge)
     password = os.environ.get("SOLIDBODY_API_TOKEN")
     if not password:
         raise HTTPException(503, "Download authentication is not configured.", headers={"Cache-Control": "no-store"})
-    username = os.environ.get("GEN3DMODEL_DOWNLOAD_USERNAME", "gen3dmodel")
+    username = os.environ.get("MED3DPIPELINE_DOWNLOAD_USERNAME", os.environ.get("GEN3DMODEL_DOWNLOAD_USERNAME", "med3dpipeline"))
     valid_user = secrets.compare_digest(credentials.username.encode("utf-8"), username.encode("utf-8"))
     valid_password = secrets.compare_digest(credentials.password.encode("utf-8"), password.encode("utf-8"))
     if not (valid_user and valid_password):
         raise HTTPException(401, "Invalid download credentials.", headers=challenge)
     from api.hosting import extension_zip
     return Response(extension_zip(), media_type="application/zip", headers={
-        "Content-Disposition": 'attachment; filename="Gen3DModel-extension.zip"',
+        "Content-Disposition": 'attachment; filename="Med3DPipeline-extension.zip"',
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})

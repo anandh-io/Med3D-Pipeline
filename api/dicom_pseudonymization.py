@@ -13,6 +13,7 @@ from collections import defaultdict
 
 MAX_PATIENTS = 50
 MAX_BYTES = 7_400_000_000
+# Keep the versioned DICOM identifiers stable for files encrypted before the rename.
 IDENTITY_CREATOR = "GEN3D_ENCRYPTED_IDENTITY"
 IDENTITY_FIELDS = ("PatientName", "PatientID", "StudyID", "ClinicalTrialSubjectID")
 RECOVERY_FIELDS = (*IDENTITY_FIELDS, "StudyDescription", "SeriesDescription", "StudyDate")
@@ -169,7 +170,7 @@ def recover_image_identity(path, passphrase):
         block = image.private_block(0x0011, IDENTITY_CREATOR)
         data = base64.b64decode(block[1].value.rstrip(b"\0 "), validate=True)
     except (KeyError, ValueError) as error:
-        raise ValueError("The DICOM does not contain a valid Gen3D encrypted identity.") from error
+        raise ValueError("The DICOM does not contain a valid Med3D encrypted identity.") from error
     if len(data) < 44:
         raise ValueError("The encrypted identity is incomplete.")
     aad = IMAGE_AAD + str(image.SOPInstanceUID).encode("ascii")
@@ -211,7 +212,7 @@ def export_image(image, path, uids, key, salt):
                     "PositionReferenceIndicator"):
         setattr(clean, keyword, "")
     clean.PatientIdentityRemoved = "YES"
-    clean.DeidentificationMethod = "Gen3D metadata removal and encrypted recovery"
+    clean.DeidentificationMethod = "Med3D metadata removal and encrypted recovery"
     clean.file_meta = FileMetaDataset()
     clean.file_meta.TransferSyntaxUID = syntax
     clean.file_meta.MediaStorageSOPClassUID = clean.SOPClassUID
@@ -297,7 +298,7 @@ def run_batch(source, output, passphrase, cases, companions, progress, confirm, 
     patient_folders = {}
     mapping_rows = set()
     # A separate run directory prevents collisions with earlier exports.
-    with tempfile.TemporaryDirectory(prefix=".gen3d-stage-", dir=output) as directory:
+    with tempfile.TemporaryDirectory(prefix=".med3d-stage-", dir=output) as directory:
         stage = Path(directory)
         for index, (patient, records) in enumerate(cases.items(), 1):
             if stopped():
@@ -343,7 +344,7 @@ def run_batch(source, output, passphrase, cases, companions, progress, confirm, 
                 if original.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
                     original = "'" + original
                 writer.writerow((folder, field, protected, original))
-        target = output / f"Gen3D_{uuid.uuid4().hex[:12]}"
+        target = output / f"Med3D_{uuid.uuid4().hex[:12]}"
         stage.rename(target)
     return target
 
@@ -385,7 +386,7 @@ if __name__ == "__main__":
         worker_main()
         raise SystemExit(0)
     from getpass import getpass
-    parser = argparse.ArgumentParser(description="Recover one authorized Gen3D identity mapping.")
+    parser = argparse.ArgumentParser(description="Recover one authorized Med3D identity mapping.")
     parser.add_argument("dicom", type=Path)
     args = parser.parse_args()
     passphrase = getpass("Recovery passphrase: ")
@@ -409,7 +410,7 @@ def show_pseudonymization(parent):
         return
 
     dialog = qt.QDialog(parent)
-    dialog.setWindowTitle("Gen3DModel · DICOM metadata encryption")
+    dialog.setWindowTitle("Med3D Pipeline · DICOM metadata encryption")
     dialog.setMinimumWidth(520)
     form = qt.QFormLayout(dialog)
     folders = []
@@ -469,7 +470,7 @@ def show_pseudonymization(parent):
     events = Queue()
     response = Queue()
     popup = qt.QProgressDialog("Scanning source folder…", "Cancel export", 0, 0, parent)
-    popup.setWindowTitle("Gen3DModel · DICOM progress")
+    popup.setWindowTitle("Med3D Pipeline · DICOM progress")
     popup.setMinimumWidth(440)
     popup.setMinimumDuration(0)
     popup.setAutoClose(False)
@@ -477,7 +478,7 @@ def show_pseudonymization(parent):
     popup.setWindowModality(qt.Qt.ApplicationModal)
     popup.connect("canceled()", stop.set)
 
-    worker_dir = tempfile.TemporaryDirectory(prefix="gen3d-dicom-worker-")
+    worker_dir = tempfile.TemporaryDirectory(prefix="med3d-dicom-worker-")
     worker_path = Path(worker_dir.name) / "worker.py"
     worker_source = globals().get("DICOM_WORKER_SOURCE")
     if worker_source is None:
@@ -605,7 +606,7 @@ def show_decryption(parent):
     import qt
 
     dialog = qt.QDialog(parent)
-    dialog.setWindowTitle("Gen3DModel · Decrypt DICOM field")
+    dialog.setWindowTitle("Med3D Pipeline · Decrypt DICOM field")
     dialog.setMinimumWidth(500)
     form = qt.QFormLayout(dialog)
     file_row = qt.QWidget(dialog)

@@ -103,7 +103,7 @@ def suggest_patient_id(volume, segmentation=None):
         if node is None:
             continue
         getter = getattr(node, "GetAttribute", lambda name: None)
-        for attribute in ("DICOM.PatientID", "PatientID", "Gen3DModel.PatientID"):
+        for attribute in ("DICOM.PatientID", "PatientID", "Med3DPipeline.PatientID", "Gen3DModel.PatientID"):
             candidates.append(getter(attribute))
         storage = node.GetStorageNode() if hasattr(node, "GetStorageNode") else None
         filename = storage.GetFileName() if storage is not None else None
@@ -252,9 +252,12 @@ def inspect_dataset(root, patient, verify_existing=True, force_verify=False, pro
         metadata = {"channel_names": {"0": "CT"}, "labels": {"background": 0, **{name: i + 1 for i, name in enumerate(TRAINING_CLASS_ORDER)}},
                     "numTraining": 0, "file_ending": ".nii.gz"}
     labels = validate_mapping(metadata)
-    extension_metadata = metadata.get("gen3dmodel", {"schema_version": 1, "patients": {}})
+    # Carry forward patient IDs and verified pairs when an older dataset is saved.
+    if "gen3dmodel" in metadata and "med3dpipeline" not in metadata:
+        metadata["med3dpipeline"] = metadata.pop("gen3dmodel")
+    extension_metadata = metadata.get("med3dpipeline", {"schema_version": 1, "patients": {}})
     if not isinstance(extension_metadata, dict) or not isinstance(extension_metadata.get("patients"), dict):
-        raise ValueError("Invalid gen3dmodel patient metadata; no files changed.")
+        raise ValueError("Invalid Med3D Pipeline patient metadata; no files changed.")
     records = extension_metadata["patients"]
     existing_ids = set(images) | set(label_files) | set(records)
     if original.exists():
@@ -339,7 +342,7 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
         now = time.monotonic()
         if phase is not None:
             timings[phase] = timings.get(phase, 0.0) + now - phase_started
-            print("Gen3DModel dataset export: %s took %.3f s" % (phase, now - phase_started), flush=True)
+            print("Med3D Pipeline dataset export: %s took %.3f s" % (phase, now - phase_started), flush=True)
         phase, phase_started = message, now
         notify(message)
     patient = normalize_patient_id(patient, preserve_numeric=preserve_numeric)
@@ -472,7 +475,7 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
         verify_pair(staged[0], staged[1], labels)
         metadata = state["metadata"]
         metadata["numTraining"] = len(state["patients"] | {patient})
-        tracking = metadata.setdefault("gen3dmodel", {"schema_version": 1, "patients": {}})
+        tracking = metadata.setdefault("med3dpipeline", {"schema_version": 1, "patients": {}})
         tracking["verifiedPairs"] = dict(state["verified_pairs"])
         tracking["verifiedPairs"][patient] = _pair_stamp(staged[0], staged[1], labels)
         timestamp = datetime.now(timezone.utc).isoformat()
@@ -492,7 +495,7 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
         commit_dataset_files(staged + [metadata_file], list(paths) + [dataset / "dataset.json"])
         progress("Export completed")
         elapsed = time.monotonic() - started
-        print("Gen3DModel dataset export total: %.3f s" % elapsed, flush=True)
+        print("Med3D Pipeline dataset export total: %.3f s" % elapsed, flush=True)
         return {"elapsed_seconds": elapsed, "timings_seconds": timings,
                 "patient": patient, "files": [str(p) for p in paths], "numTraining": metadata["numTraining"],
                 "action": "Updated" if update else "Created", "dataset_json": str(dataset / "dataset.json"),

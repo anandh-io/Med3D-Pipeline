@@ -158,5 +158,5 @@ app.use((error, req, res, next) => {
   if (error.status === 400 || error.status === 413) return res.status(error.status).json({ error: 'Invalid request.' });
   res.status(503).json({ error: 'The activity service is unavailable.' });
 });
-app.listen(PORT, () => console.log('Gen3D Monitor Admin listening on port', PORT));
+app.listen(PORT, () => console.log('Med3D Studio Admin listening on port', PORT));
 

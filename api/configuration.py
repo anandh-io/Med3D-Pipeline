@@ -1,4 +1,4 @@
-"""Authoritative, Slicer-independent configuration registry for Gen3DModel."""
+"""Authoritative, Slicer-independent configuration registry for Med3D Pipeline."""
 
 import ast
 from copy import deepcopy

@@ -1,262 +1,61 @@
-# SolidBody / Gen3DModel / Gen3DMonitor
+# Med3D Suite
 
-This is the primary project for the Slicer segmentation pipeline and the
-clinical monitoring extension. One API deployment serves the Slicer UI,
-generates processing scripts, validates access, and builds both extension
-ZIPs. The separate older extension repository is not required.
+Med3D Suite brings two extensions to [3D Slicer](https://www.slicer.org/) for preparing head and neck CT research datasets. Start with a CT scan in **Med3D Pipeline**, then open the resulting scene in **Med3D Studio** to review and correct the labels.
 
-## System overview
-
-```text
-Slicer + Gen3DModel loader  ->  FastAPI API  ->  generated script runs locally
-Slicer + Gen3DMonitor       ->  local MRML metadata + optional MongoDB sync
-```
-
-The MRML scene is the source of truth for patient data, segmentation edits,
-and monitor metadata. Cloud synchronization is an optional remote audit copy;
-it is not a replacement for saving the scene.
-
-## Project layout
-
-```text
-api/
-  index.py             HTTP routes and authentication
-  configuration.py     Validation and schema derived from pipeline defaults
-  artifacts.py         One shared Python script bundler
-  hosting.py           Extension files and on-demand ZIP generation
-  ui.py                Slicer panel fetched by Reload
-extension/
-  Gen3DModel/           Small Slicer module and icon
-  Gen3DMonitor/          Clinical monitor module, logo, and custom SVG icons
-  install.py           Optional installer
-  README.md            End-user setup instructions
-  CMakeLists.txt       Optional Slicer extension build
-tools/                 Standalone Slicer entry scripts and voxel audit
-solidbody_pipeline/    Image processing code, grouped by processing stage
-tests/                 Backend and Slicer regression checks
-docs/
-  API.md               Endpoint reference
-  examples/            Default and partial POST requests
-```
-
-Detailed guides: [Gen3DModel](extension/Gen3DModel/README.md),
-[Gen3DMonitor](extension/Gen3DMonitor/README.md), and
-[installation](extension/README.md).
-
-## Where to change things
-
-| Change | File |
+| Extension | What it helps you do |
 | --- | --- |
-| Processing thresholds/defaults | `solidbody_pipeline/config.py` |
-| Default target, speed and body mode | `run_pipeline` arguments in `solidbody_pipeline/pipeline.py` |
-| Run stages or cancellation | `solidbody_pipeline/pipeline.py` |
-| Body / skin / bone / air | Matching files in `solidbody_pipeline/` |
-| TotalSegmentator process and caching | `solidbody_pipeline/totalsegmentator.py` |
-| UI labels and controls | `api/ui.py` |
-| HTTP endpoints or auth | `api/index.py` |
-| Downloaded ZIP contents | `api/hosting.py` |
-| Local Slicer loader | `extension/Gen3DModel/Gen3DModel.py` |
+| **Med3D Pipeline** | Segment anatomical structures, inspect a 3D reconstruction and export a Slicer scene, STL surfaces or CT and label files for training. |
+| **Med3D Studio** | Review one slice at a time, correct labels with Paint and Erase, and track review progress and time spent on each slice. |
 
-Defaults are read from the processing source. There are no generated defaults or metadata copies to keep synchronized. Tests check standalone/API/UI defaults agree. If changing the four public defaults, update the explicit standalone settings in `tools/SolidBody.py` too.
+## Install in 3D Slicer
 
-## Request flow
+1. Install [3D Slicer](https://download.slicer.org/). This workflow has been tested with Slicer 5.12.4 on Windows.
+2. Download [Med3D Pipeline](https://gen3dmodel.onrender.com/extension/download) and [Med3D Studio](https://gen3dmodel.onrender.com/monitor/extension/download). Pipeline prompts for the download username and password supplied by your project administrator. Studio uses a personal access token when you sign in.
+3. Extract each ZIP to a permanent folder. In Slicer, open **Edit → Application Settings → Modules → Additional module paths**.
+4. Add the two folders that directly contain `Med3DPipeline.py` and `Med3DStudio.py`. Keep each module’s `Resources` folder beside its Python file. Remove older entries for these extensions when upgrading.
+5. Restart Slicer. Find either extension in the module selector under **Segmentation**.
 
-1. Browser downloads `/extension/download` after a username/password prompt. The ZIP is rebuilt in memory on every request.
-2. The installed Slicer module loads `/ui` without a key.
-3. Apply submits settings to `/pipeline` without an API key.
-4. The backend validates settings and returns a Python artifact assembled from `solidbody_pipeline`.
-5. Slicer verifies the artifact digest and runs it against the selected CT. CT data stays local.
+Earlier hosted packages use the names **Gen3DModel** and **Gen3DMonitor**. If your download uses those names, select the folders containing the matching Python files. Keep the filenames unchanged.
 
-## Confirmed local Slicer installation
+## Generate a segmentation with Med3D Pipeline
 
-The currently running Slicer 5.12.4 loads the extension from:
+Pipeline combines existing AI models with custom processing scripts. **TotalSegmentator** identifies organs, vessels and other anatomical structures. **MOOSE** provides skeletal labels such as individual vertebrae and ribs. Our scripts refine the body contour, identify air, and resolve overlapping predictions so each voxel has a single label in the exported training mask.
 
-```text
-D:\KS_ANANDH\HN_PROJECT\3D_Slicer\Installed_Extentions\Gen3DModel-extension\Gen3DModel\Gen3DModel.py
-```
+1. Import the CT series through Slicer’s **DICOM** module and load it into the scene.
+2. Open **Med3D Pipeline**. Select **Check deps** and install any missing dependencies. The first run may also download model weights.
+3. Choose **Segmentation / 3D model**, select the CT and the tasks you need, then click **Apply**.
+4. Inspect the labels in the slice views and check the 3D reconstruction.
+5. Open **Export**, choose **Scene**, select a destination and click **Apply**. Use a coded case ID such as `HN_001` to save `HN_001.mrb`. Studio requires the `HN_` prefix.
 
-This is separate from the workspace source at
-`3D_Slicer_Scripts\extension\Gen3DModel\Gen3DModel.py`. After changing the
-loader, synchronize the workspace file to the installed path and reload the
-Gen3DModel module (or restart Slicer). Verify the loaded path with
-`slicer.util.modulePath("Gen3DModel")` in Slicer's Python Console.
+Choose **STLs** for individual 3D surfaces or **Dataset** for paired CT and label files. See the [dataset export guide](docs/DATASET_EXPORT.md) for the output layout.
 
-## Run the API
+## Review and correct with Med3D Studio
 
-From this directory:
+1. Enter your operator token, select **Verify** if prompted, then **Login**.
+2. Select **Import Scene** and open the `HN_*.mrb` file from Pipeline. Choose **Get Started** for a new review or **Continue** to resume.
+3. Use **Prev**, **Next** or the slice number to navigate. Search for a label, click its eye to toggle visibility or click its color swatch to change its color.
+4. Select **Start Slice** to begin timing. The Red axial view stays on the working slice while you paint or erase. You can zoom, pan and consult the other views. Select **Stop Slice** before moving on.
+5. Click **Save** and then **Logout** when finished. To resume later, open the saved working copy, such as `HN_001_monitoring.mrb`. It contains the edits and review history. The original scene stays unchanged.
 
-```powershell
-python -m pip install -r requirements.txt
-$env:SOLIDBODY_API_TOKEN = "your-key"
-python -m uvicorn api.index:app
-```
+## Host your own service
 
-For Vercel, deploy this directory using `vercel.json` and set environment variables in the deployment settings:
+Both extensions download code from the configured server and run it inside Slicer. Use a server you trust. CT processing runs on the workstation. Studio sends operator sessions and review metadata, including case IDs and slice timings, to the configured service.
 
-| Variable | Purpose / default |
-| --- | --- |
-| `SOLIDBODY_API_TOKEN` | ZIP password and configuration-schema key |
-| `GEN3DMODEL_DOWNLOAD_USERNAME` | ZIP username; `gen3dmodel` |
-| `GEN3DMODEL_PUBLIC_URL` | Public HTTPS base URL; `https://scripts-iitmed.vercel.app` |
+1. Fork this repository. On Render, create a **Blueprint** from the repository root using [render.yaml](render.yaml). One deployment serves both extensions.
+2. Configure the following environment variables in your hosting dashboard. Keep credentials out of Git.
 
-See [API reference](docs/API.md) and [extension installation](extension/README.md). Changing code requires redeployment before hosted downloads reflect it. Changing the deployment URL requires downloading the module again.
+   | Variable | Value |
+   | --- | --- |
+   | `MED3DPIPELINE_PUBLIC_URL` | Your service’s HTTPS address, for example `https://your-service.onrender.com`. |
+   | `MED3DPIPELINE_DOWNLOAD_USERNAME` | Username for the Pipeline ZIP download. |
+   | `SOLIDBODY_API_TOKEN` | A private value used as the Pipeline ZIP password. |
+   | `MONGODB_URI` | MongoDB connection string for Studio sign-in, sessions and review metadata. |
+   | `MONGODB_DATABASE` | Database containing your team’s operator records. |
 
-### Deploy on Render
+3. For Studio, create one record per operator in the `team_credentials` collection. Set `user_name`, `team_name`, `role` (`Segmentor`) and a unique private `access_key`. Give each operator their own key.
+4. Deploy and open `/health` on your domain. Check that the response includes `"status": "ok"`.
+5. Download both ZIPs **from your own domain** using `/extension/download` and `/monitor/extension/download`. Follow the installation steps above. Each ZIP embeds your server address, so download and reinstall both packages if that address changes.
 
-This repository includes `render.yaml` for a Render web service. Create a new
-Blueprint from the repository, or create a Python web service with:
+## License
 
-```text
-Build command: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
-Start command: uvicorn api.index:app --host 0.0.0.0 --port $PORT
-Health check: /health
-```
-
-Set `SOLIDBODY_API_TOKEN` and `MONGODB_URI` as secret environment variables in
-Render. `MONGODB_DATABASE` defaults to `Gen3DModel`; do not commit credentials
-to the repository. Render supplies `PORT` automatically.
-
-Use **Results > Export Dataset** for patient-numbered nnU-Net CT/label pairs and
-original MRB scenes. See [dataset export](docs/DATASET_EXPORT.md) for folder layout,
-manual numbering, validation, and updating existing patients.
-
-The **Tasks** dropdown selects All, Body, Bone, Tissues, Air, and Fat. All checks
-every stage; individual checks keep All synchronized. Tasks execute in fixed order:
-Body/shell → Bone → Tissues → Air → residual Fat. Existing selected outputs prompt
-for update (Yes replaces that task's segments; No reuses/skips it). Unselected
-outputs and manual corrections are protected voxel-for-voxel. Lower-priority new
-outputs exclude those masks. Overlaps between protected masks, or conflicts with
-an update of a higher-priority class, are reported instead of silently clipping
-the protected data. Failed/cancelled updates restore the prior segmentation and
-display settings from an in-memory backup. Body geometry is required for Tissues, Air, and Fat if Body is not selected.
-GTV and Bone may run alone or together without creating Body or a placeholder shell. Task choices do not invalidate
-otherwise matching saved results or model caches. Bone and Tissues share inference
-models; selecting either may run shared models while replacing only selected classes.
-The task dropdown replaces the former opt-in Air/Fat dialogs for new outputs.
-An optional tumor task appears only when a linked RTSTRUCT contains GTV_T
-(also accepting GTV-T or GTV T), or otherwise GTV. GTV-N is not a fallback.
-All includes the available tumor task. It copies the contour to a GTV segment on
-the selected CT grid without editing the source RTSTRUCT. Interpolated CTs may
-use an RTSTRUCT linked to their recorded original CT. Ambiguous matching contours
-are rejected rather than selecting one by scene order. Voxel priority becomes
-preserved shell → GTV → Bone → other tissues → Air → residual Fat. GTV is not
-silently clipped to the manual threshold envelope, but shell voxels remain reserved.
-Existing protected manual outputs are still checked for conflicts: include their
-tasks in the update or resolve those overlaps manually before replacing GTV.
-When Fat is selected and an earlier selected task will run, existing residual Fat
-is released before processing and regenerated last. It is not treated as a locked
-completed result in that case. For example, selected Body/Air/Fat with Body skipped
-and Air missing runs Air then Fat. If no earlier task runs, Fat retains its normal
-Yes/No update prompt. Unselected Fat remains protected. A failed run restores the
-previous Fat along with the other existing results.
-
-Manual correction is optional. For a staged workflow, run Body and Bone, correct
-Bone in Segment Editor, run Tissues with Bone unselected (or decline its update),
-correct tissues, then select Air and/or Fat. The current corrected masks are the
-inputs to later stages. Visibility and colors of protected segments remain intact.
-Selecting All still supports automatic processing in the original anatomical order.
-Choosing Yes to update a task intentionally replaces that task's manual edits;
-choosing No protects them. Residual Fat fills remaining unassigned interior voxels;
-it is not an automatic fat-versus-muscle classifier. Muscle corrections can be
-made on the existing Deep back muscle segment before the residual fill stage.
-
-## Standalone scripts
-
-Run the files under `tools/` inside Slicer. `SolidBody.py` starts segmentation, `CT_Interpolated_1mm.py` and `CT_Interpolated_0_5mm.py` create interpolated CTs, and `Check_Unused_Voxels.py` audits voxel ownership. Keep the whole project together so the entry scripts can import `solidbody_pipeline`.
-
-## Verify changes
-
-```powershell
-python -m unittest discover -s tests -v
-```
-
-Repeat with Slicer's PythonSlicer for NumPy/SciPy/VTK tests. Backend Python covers HTTP tests; Slicer Python covers numerical helpers. Each skips dependencies provided by the other. `tests/slicer_ui_smoke.py` runs inside Slicer for widget and popup-close checks. These tests do not run full model inference.
-
-### Current final class scheme
-
-See [the fixed final classes](docs/FINAL_CLASSES.md). New results use Air, Body, Bone, Brain (including Spinal cord), Eyes, Lungs, Thyroid, CS, Other, optional GTV, Parotid, and reference-only Support. This supersedes older class descriptions above. Old datasets remain unchanged and require a separate new dataset folder for the new scheme.
-
-## Gen3DMonitor flow
-
-Gen3DMonitor is separate from automatic segmentation generation. After an
-operator verifies an access token and logs in, it imports only an `HN_*.mrb`
-monitoring scene. The local module creates or reads a
-`Gen3DMonitor_Metadata` scripted module node. Its `MetadataJson` attribute
-stores start time, last correction update, current slice, per-slice duration,
-visits, operators, and session information.
-
-Before a correction visit, the Red axial view behaves like normal Slicer
-navigation. **Start Slice** captures the visible slice, focuses the Red view,
-and blocks wheel-based slice changes while preserving zoom and pan. **End
-Slice** records elapsed time and restores navigation. The UI displays one-based
-slice numbers; the host stores zero-based indices. Paint and Erase are bound to
-the existing SolidBody segmentation and CT source and use single-label voxel
-ownership.
-
-Monitor metadata is saved inside the MRML scene. Only authenticated monitor
-metadata is sent during synchronization; the CT volume is not uploaded by the
-normal workflow. Local UI refreshes do not upload data. Cloud sync is
-throttled to five minutes, with a final save/close attempt where possible.
-
-## API responsibilities
-
-| Area | Routes | Responsibility |
-| --- | --- | --- |
-| Health/build | `/health`, `/version` | Render health and deployment fingerprint. |
-| Gen3DModel UI | `/ui`, `/module.py`, `/install.py` | Dynamic Slicer loader/UI assets. |
-| Pipeline | `/pipeline`, `/ct-enhancement` | Validate settings and return local artifacts. |
-| Gen3DModel download | `/extension/download` | Password-protected ZIP. |
-| Monitor UI/assets | `/monitor/ui`, `/monitor/module.py`, `/monitor/icon...` | Monitor UI, loader, logo, and SVG icons. |
-| Monitor auth | `/monitor/auth/verify`, `/monitor/auth/login`, `/monitor/auth/logout` | Token and operator sessions. |
-| Monitor data | `/monitor/sessions`, `/monitor/sync` | Session table and optional metadata sync. |
-
-The API should be exposed only over HTTPS. Normal pipeline responses contain
-configuration and generated code, not patient CT voxels.
-
-## Render deployment
-
-The deployment blueprint is [render.yaml](render.yaml). Create a Blueprint
-from this repository, or configure a Python web service with:
-
-```text
-Build:  python -m pip install --upgrade pip && python -m pip install -r requirements.txt
-Start:  uvicorn api.index:app --host 0.0.0.0 --port $PORT
-Health: /health
-```
-
-Set these in Render's environment settings, never in Git:
-
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `SOLIDBODY_API_TOKEN` | Yes | Download/configuration authentication. |
-| `MONGODB_URI` | For cloud monitor data | MongoDB connection string. |
-| `MONGODB_DATABASE` | No | Defaults to `Gen3DModel`. |
-| `GEN3DMODEL_DOWNLOAD_USERNAME` | No | Defaults to `gen3dmodel`. |
-| `GEN3DMODEL_PUBLIC_URL` | Recommended | HTTPS URL embedded in new loaders. |
-
-After changing code, redeploy before downloading extensions. After changing
-`GEN3DMODEL_PUBLIC_URL`, reinstall both Slicer extensions so their loaders use
-the new API base URL.
-
-## Development rules
-
-- Processing behavior belongs in `solidbody_pipeline/`.
-- Gen3DModel remote UI belongs in `api/ui.py`.
-- Gen3DMonitor remote UI belongs in `api/monitor_ui.py`.
-- Mandatory local monitor/Slicer logic belongs in
-  `extension/Gen3DMonitor/Gen3DMonitor.py`.
-- ZIP contents and dynamic assets belong in `api/hosting.py`.
-- Keep workspace source and manually installed Slicer copies separate; verify
-  the loaded path with `slicer.util.modulePath(...)`.
-- Never commit patient scenes, API tokens, MongoDB credentials, or generated
-  model outputs.
-
-## Common update procedure
-
-1. Make the change in this primary project.
-2. Run backend/unit tests and syntax checks.
-3. Reinstall or synchronize a changed local Slicer module.
-4. Reload the Slicer module and confirm its loaded path.
-5. Deploy Render and test `/health`, `/version`, and the relevant UI/download
-   endpoint.
-6. Download a fresh extension ZIP when loader or icon assets changed.
+Med3D Suite is open source under the MIT License. Third-party software and model weights remain subject to their own license terms.

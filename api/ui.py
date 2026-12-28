@@ -11,15 +11,15 @@ import slicer
 import vtk
 from urllib.parse import urlencode
 
-NAME = "Gen3DModel"
+NAME = "Med3D Pipeline"
 VERSION = 2.0
 DISPLAY_NAME = "%s v%.1f" % (NAME, VERSION)
 AI_TITLE = NAME + " AI v%.1f" % VERSION
 UI_STYLE = """
 QWidget { font-size: 12px; }
-QFrame#Gen3DHeader { background: palette(base); border: 1px solid palette(mid); border-radius: 6px; }
-QLabel#Gen3DTitle { color: palette(text); font-size: 17px; font-weight: bold; }
-QLabel#Gen3DSubtitle { color: palette(text); font-size: 11px; }
+QFrame#Med3DHeader { background: palette(base); border: 1px solid palette(mid); border-radius: 6px; }
+QLabel#Med3DTitle { color: palette(text); font-size: 17px; font-weight: bold; }
+QLabel#Med3DSubtitle { color: palette(text); font-size: 11px; }
 QLabel#SectionHint { color: palette(text); font-size: 11px; font-weight: normal; padding-bottom: 5px; }
 QLabel#VolumeInfo, QLabel#ResultStatus { background: palette(alternate-base); color: palette(text);
     border-left: 2px solid #1976D2; border-radius: 3px; padding: 5px; font-weight: normal; }
@@ -46,8 +46,8 @@ QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
 QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background: #D3E4FA; }
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
     width: 8px; height: 8px; }
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url("GEN3D_UP_ARROW_PATH"); }
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url("GEN3D_DOWN_ARROW_PATH"); }
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url("MED3D_UP_ARROW_PATH"); }
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url("MED3D_DOWN_ARROW_PATH"); }
 QSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
     background: #DCEBFA; }
 ctkCollapsibleButton { background: transparent; border: none; border-top: 1px solid palette(mid);
@@ -64,7 +64,7 @@ QComboBox:hover { border-color: #1976D2; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right;
     width: 23px; border: none; border-left: 1px solid palette(midlight);
     background: palette(alternate-base); border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
-QComboBox::down-arrow { image: url("GEN3D_ARROW_PATH"); width: 12px; height: 8px; border: none; }
+QComboBox::down-arrow { image: url("MED3D_ARROW_PATH"); width: 12px; height: 8px; border: none; }
 QComboBox QAbstractItemView { background: palette(base); color: palette(text);
     border: 1px solid palette(mid); padding: 0px; outline: none; font-size: 12px;
     selection-background-color: #1976D2; selection-color: white; }
@@ -81,15 +81,15 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 # Cache the chevron locally so Qt renders a real arrow on every platform.
 import tempfile as _ui_tempfile
 from pathlib import Path as _UIPath
-_arrow_file = _UIPath(_ui_tempfile.gettempdir()) / "gen3dmodel-dropdown-chevron-v1.svg"
+_arrow_file = _UIPath(_ui_tempfile.gettempdir()) / "med3dpipeline-dropdown-chevron-v1.svg"
 _arrow_file.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8" viewBox="0 0 12 8"><path d="M2 2 L6 6 L10 2" fill="none" stroke="#1976D2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>', encoding="utf-8")
-_up_arrow_file = _UIPath(_ui_tempfile.gettempdir()) / "gen3dmodel-spin-up-v1.svg"
+_up_arrow_file = _UIPath(_ui_tempfile.gettempdir()) / "med3dpipeline-spin-up-v1.svg"
 _up_arrow_file.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 8 8"><path d="M1 6 L4 2 L7 6 Z" fill="#1976D2"/></svg>', encoding="utf-8")
-_down_arrow_file = _UIPath(_ui_tempfile.gettempdir()) / "gen3dmodel-spin-down-v1.svg"
+_down_arrow_file = _UIPath(_ui_tempfile.gettempdir()) / "med3dpipeline-spin-down-v1.svg"
 _down_arrow_file.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 8 8"><path d="M1 2 L4 6 L7 2 Z" fill="#1976D2"/></svg>', encoding="utf-8")
-UI_STYLE = UI_STYLE.replace("GEN3D_ARROW_PATH", _arrow_file.as_posix())
-UI_STYLE = UI_STYLE.replace("GEN3D_UP_ARROW_PATH", _up_arrow_file.as_posix())
-UI_STYLE = UI_STYLE.replace("GEN3D_DOWN_ARROW_PATH", _down_arrow_file.as_posix())
+UI_STYLE = UI_STYLE.replace("MED3D_ARROW_PATH", _arrow_file.as_posix())
+UI_STYLE = UI_STYLE.replace("MED3D_UP_ARROW_PATH", _up_arrow_file.as_posix())
+UI_STYLE = UI_STYLE.replace("MED3D_DOWN_ARROW_PATH", _down_arrow_file.as_posix())
 UI_STYLE += "\nQLabel#VolumeInfo { background: #F0F1F3; border: none; border-radius: 4px; color: #30343B; padding: 5px 7px; font-size: 11px; font-weight: normal; }\n"
 
 ACKNOWLEDGEMENT_TEXT = """<p style='margin:2px 0 8px 0;'><b>%s</b> - Developed by Anandh S, IIT Madras.</p>
@@ -144,8 +144,8 @@ class TaskSelector(qt.QToolButton):
             QToolButton::menu-button { subcontrol-origin: padding; subcontrol-position: top right;
                 width: 23px; border: none; border-left: 1px solid palette(midlight);
                 background: palette(alternate-base); border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
-            QToolButton::menu-arrow { image: url("GEN3D_ARROW_PATH"); width: 12px; height: 8px; border: none; }
-        """.replace("GEN3D_ARROW_PATH", _arrow_file.as_posix()))
+            QToolButton::menu-arrow { image: url("MED3D_ARROW_PATH"); width: 12px; height: 8px; border: none; }
+        """.replace("MED3D_ARROW_PATH", _arrow_file.as_posix()))
         self.connect("clicked()", self.showMenu)
         self.taskMenu = qt.QMenu(self)
         self.taskMenu.setStyleSheet("""
@@ -227,26 +227,26 @@ class Panel(qt.QWidget):
         status_layout.addWidget(self.loadingStatus, 1)
         root_layout.addWidget(status_row)
         self.tabs = qt.QTabWidget()
-        self.tabs.setObjectName("Gen3DWorkflowTabs")
+        self.tabs.setObjectName("Med3DWorkflowTabs")
         self.tabs.setDocumentMode(False)
         self.tabs.setTabPosition(qt.QTabWidget.North)
         self.tabs.setUsesScrollButtons(False)
         self.tabs.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Maximum)
         self.tabs.setStyleSheet("""
-            QTabWidget#Gen3DWorkflowTabs { background: transparent; border: 0; }
-            QTabWidget#Gen3DWorkflowTabs::pane { background: palette(base);
+            QTabWidget#Med3DWorkflowTabs { background: transparent; border: 0; }
+            QTabWidget#Med3DWorkflowTabs::pane { background: palette(base);
                 border: 1px solid palette(midlight); border-top: 1px solid #cbd3dc;
                 border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; }
-            QTabWidget#Gen3DWorkflowTabs QTabBar::tab { min-width: 76px; min-height: 27px;
+            QTabWidget#Med3DWorkflowTabs QTabBar::tab { min-width: 76px; min-height: 27px;
                 margin: 4px 3px 0 0; padding: 0 13px; color: #344054;
                 background: #f4f6f8; border: 1px solid #d6dce3; border-bottom: 0;
                 border-top-left-radius: 7px; border-top-right-radius: 7px; font-weight: 600; }
-            QTabWidget#Gen3DWorkflowTabs QTabBar::tab:hover { color: #1769aa;
+            QTabWidget#Med3DWorkflowTabs QTabBar::tab:hover { color: #1769aa;
                 background: #eaf3ff; border-color: #9fc8ef; }
-            QTabWidget#Gen3DWorkflowTabs QTabBar::tab:selected { color: white;
+            QTabWidget#Med3DWorkflowTabs QTabBar::tab:selected { color: white;
                 background: #1976d2; border-color: #1976d2; border-bottom-color: palette(base);
                 margin-bottom: -1px; }
-            QTabWidget#Gen3DWorkflowTabs QTabBar::tab:!selected { margin-top: 7px; }
+            QTabWidget#Med3DWorkflowTabs QTabBar::tab:!selected { margin-top: 7px; }
         """)
         root_layout.addWidget(self.tabs, 0)
         self.pipelinePage = qt.QWidget()
@@ -615,9 +615,9 @@ class Panel(qt.QWidget):
         # Use Slicer's native selectors and parameter-node wiring. This is the
         # same initialization path used by the standalone Segment Editor.
         self.editorParameterNode = slicer.mrmlScene.AddNewNodeByClass(
-            "vtkMRMLSegmentEditorNode", "Gen3DModel Editor"
+            "vtkMRMLSegmentEditorNode", "Med3D Pipeline Editor"
         )
-        self.editorParameterNode.SetAttribute("Gen3DModel.Editor", "true")
+        self.editorParameterNode.SetAttribute("Med3DPipeline.Editor", "true")
         self.embeddedEditor.setMRMLSegmentEditorNode(self.editorParameterNode)
         self._configure_editor_selectors()
         self.embeddedEditor.setMinimumHeight(250)
@@ -710,7 +710,7 @@ class Panel(qt.QWidget):
         exportLayout.addLayout(typeRow)
         pathRow = qt.QHBoxLayout()
         pathRow.addWidget(qt.QLabel("Path"))
-        self.exportPath = qt.QLineEdit(str(slicer.app.settings().value("Gen3DModel/ExportRoot", "") or (Path.home() / "Downloads")))
+        self.exportPath = qt.QLineEdit(str(slicer.app.settings().value("Med3DPipeline/ExportRoot", slicer.app.settings().value("Gen3DModel/ExportRoot", "")) or (Path.home() / "Downloads")))
         self.exportPath.setFixedHeight(26)
         pathRow.addWidget(self.exportPath, 1)
         browse = qt.QPushButton("Select…")
@@ -730,7 +730,7 @@ class Panel(qt.QWidget):
         selected = qt.QFileDialog.getExistingDirectory(self, "Select export folder", self.exportPath.text)
         if selected:
             self.exportPath.text = selected
-            slicer.app.settings().setValue("Gen3DModel/ExportRoot", selected)
+            slicer.app.settings().setValue("Med3DPipeline/ExportRoot", selected)
 
     @contextmanager
     def _saving_popup(self, title, message, parent=None):
@@ -858,10 +858,10 @@ class Panel(qt.QWidget):
             return
         try:
             # The new host's _ensure_loaded() requests /ui once the CT is available.
-            slicer.util.reloadScriptedModule("Gen3DModel")
+            slicer.util.reloadScriptedModule(type(self.host).__name__.removesuffix("Widget"))
         except Exception as error:
             self._set_reload_ready()
-            slicer.util.errorDisplay("Could not reload Gen3DModel.\n%s" % error, windowTitle=DISPLAY_NAME)
+            slicer.util.errorDisplay("Could not reload Med3D Pipeline.\n%s" % error, windowTitle=DISPLAY_NAME)
 
     def _set_reload_ready(self):
         self.reloadTimer.stop()
@@ -971,7 +971,7 @@ class Panel(qt.QWidget):
             title = qt.QLabel("Dependencies verified")
             title.setStyleSheet("font-size: 16px; font-weight: bold;")
             layout.addWidget(title)
-            summary = qt.QLabel("All required Gen3DModel pipeline dependencies are installed and compatible.")
+            summary = qt.QLabel("All required Med3D Pipeline dependencies are installed and compatible.")
             summary.wordWrap = True
             layout.addWidget(summary)
             verified = qt.QLabel("No installation is required.")
@@ -1087,14 +1087,14 @@ class Panel(qt.QWidget):
 
             if install_specs:
                 pip_options = ["--disable-pip-version-check", "--no-input"]
-                with _ui_tempfile.TemporaryDirectory(prefix="gen3d-pip-plan-") as plan_dir:
+                with _ui_tempfile.TemporaryDirectory(prefix="med3d-pip-plan-") as plan_dir:
                     plan_path = Path(plan_dir) / "plan.json"
                     run_installer("Resolving Python packages",
                                   ["-m", "pip", "install", "--dry-run", "--report", str(plan_path)]
                                   + sorted(set(install_specs)) + pip_options)
                     plan = json.loads(plan_path.read_text(encoding="utf-8"))
                     # TotalSegmentator declares FURY for its standalone preview renderer.
-                    # Gen3DModel uses Slicer's renderer and its bundled VTK.
+                    # Med3D Pipeline uses Slicer's renderer and its bundled VTK.
                     packages = []
                     for entry in plan["install"]:
                         metadata = entry["metadata"]
@@ -1158,7 +1158,7 @@ class Panel(qt.QWidget):
         folder_layout = qt.QHBoxLayout(folder_row)
         folder_layout.setContentsMargins(0, 0, 0, 0)
         folder = qt.QLineEdit(str(getattr(self, "export_folder", "") or
-                                  slicer.app.settings().value("Gen3DModel/DatasetRoot", "")))
+                                  slicer.app.settings().value("Med3DPipeline/DatasetRoot", slicer.app.settings().value("Gen3DModel/DatasetRoot", ""))))
         folder.setPlaceholderText("Main dataset folder — created if missing")
         browse = qt.QPushButton("Browse…")
         folder_layout.addWidget(folder)
@@ -1278,7 +1278,7 @@ class Panel(qt.QWidget):
                                             preserve_numeric=True)
                 settings_warning = ""
                 try:
-                    slicer.app.settings().setValue("Gen3DModel/DatasetRoot", str(state["root"]))
+                    slicer.app.settings().setValue("Med3DPipeline/DatasetRoot", str(state["root"]))
                     slicer.app.settings().sync()
                 except Exception as settings_error:
                     settings_warning = "\nFolder preference could not be remembered: " + str(settings_error)
@@ -1687,7 +1687,7 @@ class Panel(qt.QWidget):
             self.processingProgress = qt.QProgressDialog(
                 "Requesting segmentation code...", "", 0, 0, slicer.util.mainWindow()
             )
-            self.processingProgress.setObjectName("Gen3DModelProcessingProgress")
+            self.processingProgress.setObjectName("Med3DPipelineProcessingProgress")
             self.processingProgress.setWindowTitle(AI_TITLE)
             self.processingProgress.setCancelButton(None)
             self.processingProgress.setMinimumDuration(0)
@@ -1704,7 +1704,7 @@ class Panel(qt.QWidget):
 
     def complete(self, response):
         try:
-            print("Gen3DModel startup: API request took %.3f s" % (time.monotonic() - getattr(self, "_processing_started", time.monotonic())), flush=True)
+            print("Med3D Pipeline startup: API request took %.3f s" % (time.monotonic() - getattr(self, "_processing_started", time.monotonic())), flush=True)
             progress = getattr(self, "processingProgress", None)
             if progress is not None:
                 progress.setLabelText("Verifying and loading segmentation code...")

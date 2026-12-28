@@ -1,6 +1,6 @@
 # HAN3D segmentation classes
 
-Tissues adds four empty segments for manual contouring in Gen3DMonitor.
+Tissues adds four empty segments for manual contouring in Med3D Studio.
 Search for Cochlea_L, Cochlea_R, OpticChiasm or CavernousSinus. These segments
 start with no voxels. Rerunning Tissues keeps existing manual contours and colors.
 

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: gen3dmodel-api
+    name: med3dpipeline-api
     runtime: python
     buildCommand: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
     startCommand: uvicorn api.index:app --host 0.0.0.0 --port $PORT
@@ -15,7 +15,7 @@ services:
         sync: false
       - key: MONGODB_DATABASE
         value: Gen3DModel
-      - key: GEN3DMODEL_DOWNLOAD_USERNAME
-        value: gen3dmodel
-      - key: GEN3DMODEL_PUBLIC_URL
+      - key: MED3DPIPELINE_DOWNLOAD_USERNAME
+        value: med3dpipeline
+      - key: MED3DPIPELINE_PUBLIC_URL
         sync: false

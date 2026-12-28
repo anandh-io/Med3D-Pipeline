@@ -42,7 +42,7 @@ try:
     converted = [baseline.GetSegmentation().GetNthSegment(i).GetName() for i in range(4) if baseline.GetSegmentation().GetNthSegment(i).GetRepresentation("Binary labelmap") is not None]
     print("OLD_EXPORT_CONVERTED_SEGMENTS", converted, flush=True)
     assert len(converted) == 4, converted
-    assert not [node for node in slicer.util.getNodesByClass("vtkMRMLSegmentationNode") if node.GetName() == "Gen3DModel temporary GTV conversion"]
+    assert not [node for node in slicer.util.getNodesByClass("vtkMRMLSegmentationNode") if node.GetName() == "Med3D Pipeline temporary GTV conversion"]
     # Verify already-binary inputs also preserve exact output.
     source.GetSegmentation().DeepCopy(baseline.GetSegmentation())
     actual_binary, _ = rtstruct_gtv_mask(slicer, ct)

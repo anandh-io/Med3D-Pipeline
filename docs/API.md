@@ -20,7 +20,7 @@ Base URL: `https://scripts-iitmed.vercel.app`. The server only generates code an
 
 ## Authentication
 
-Processing routes require no API key. The configuration schema route retains Bearer authentication. ZIP downloads use HTTP Basic authentication: username `GEN3DMODEL_DOWNLOAD_USERNAME` (default `gen3dmodel`) and password `SOLIDBODY_API_TOKEN`. A missing/invalid ZIP login returns 401 with a Basic challenge so Chrome displays its credentials popup. Browsers can remember credentials within the session.
+Processing routes require no API key. The configuration schema route retains Bearer authentication. ZIP downloads use HTTP Basic authentication: username `MED3DPIPELINE_DOWNLOAD_USERNAME` (default `med3dpipeline`) and password `SOLIDBODY_API_TOKEN`. A missing/invalid ZIP login returns 401 with a Basic challenge so Chrome displays its credentials popup. Browsers can remember credentials within the session.
 
 No key is embedded in downloaded files. Missing server authentication configuration returns 503 after credentials are supplied. Missing/invalid credentials return 401. UI/bootstrap requests require no credentials.
 
@@ -56,4 +56,4 @@ Errors use `{"error": {"code": "...", "message": "...", "fields": []}}` for POST
 
 ## Deployment
 
-Set `GEN3DMODEL_PUBLIC_URL` to change the public HTTPS origin embedded in downloads. Set the token and optional download username through server environment variables. Deploy the whole Scripts project; no external extension folder is read at runtime.
+Set `MED3DPIPELINE_PUBLIC_URL` to change the public HTTPS origin embedded in downloads. Set the token and optional download username through server environment variables. Deploy the whole Scripts project; no external extension folder is read at runtime.

@@ -220,6 +220,18 @@ class DatasetExportTests(unittest.TestCase):
             self.export("HN_003")
         self.assertEqual(path.read_bytes(), before)
 
+    def test_existing_dataset_retains_history_after_rename(self):
+        self.export()
+        _, dataset, _ = dataset_paths(self.root, "HN_001")
+        path = dataset / "dataset.json"
+        metadata = json.loads(path.read_text())
+        metadata["gen3dmodel"] = metadata.pop("med3dpipeline")
+        path.write_text(json.dumps(metadata))
+        self.export("HN_002")
+        tracking = json.loads(path.read_text())["med3dpipeline"]
+        self.assertEqual(set(tracking["patients"]), {"HN_001", "HN_002"})
+        self.assertEqual(tracking["patients"]["HN_001"], metadata["gen3dmodel"]["patients"]["HN_001"])
+
     def test_new_add_update_reuses_mapping_and_preserves_other_patient(self):
         self.export()
         _, dataset, paths = dataset_paths(self.root, "HN_001")
@@ -247,7 +259,7 @@ class DatasetExportTests(unittest.TestCase):
         self.export("PATIENT_A12")
         _, dataset, paths = dataset_paths(self.root, "HN_PATIENT_A12")
         self.assertTrue(all(path.exists() for path in paths))
-        record = json.loads((dataset / "dataset.json").read_text())["gen3dmodel"]["patients"]["HN_PATIENT_A12"]
+        record = json.loads((dataset / "dataset.json").read_text())["med3dpipeline"]["patients"]["HN_PATIENT_A12"]
         self.assertEqual(record["patientId"], "HN_PATIENT_A12")
         self.assertEqual(record["files"]["ct"], "dataset/cts/HN_PATIENT_A12_0000.nii.gz")
         self.export("PATIENT_A12", update=True)
@@ -271,7 +283,7 @@ class DatasetExportTests(unittest.TestCase):
         source["patient"] = "DICOM123"
         self.export("FIRST", update=True)
         _, dataset, _ = dataset_paths(self.root, "FIRST")
-        record = json.loads((dataset / "dataset.json").read_text())["gen3dmodel"]["patients"]["HN_FIRST"]
+        record = json.loads((dataset / "dataset.json").read_text())["med3dpipeline"]["patients"]["HN_FIRST"]
         self.assertEqual(record["sourcePatientId"], "DICOM123")
 
     def test_preflight_does_not_deep_scan_and_unchanged_pairs_use_cache(self):
@@ -282,7 +294,7 @@ class DatasetExportTests(unittest.TestCase):
         state = inspect_dataset(self.root, "HN_002")
         metadata_path = state["dataset"] / "dataset.json"
         metadata = json.loads(metadata_path.read_text())
-        metadata["gen3dmodel"]["verifiedPairs"] = state["verified_pairs"]
+        metadata["med3dpipeline"]["verifiedPairs"] = state["verified_pairs"]
         metadata_path.write_text(json.dumps(metadata))
         with patch.object(writer, "verify_pair", wraps=writer.verify_pair) as verify:
             self.export("HN_002")
@@ -298,7 +310,7 @@ class DatasetExportTests(unittest.TestCase):
         state = inspect_dataset(self.root, "HN_002")
         metadata_path = state["dataset"] / "dataset.json"
         metadata = json.loads(metadata_path.read_text())
-        metadata["gen3dmodel"]["verifiedPairs"] = state["verified_pairs"]
+        metadata["med3dpipeline"]["verifiedPairs"] = state["verified_pairs"]
         metadata_path.write_text(json.dumps(metadata))
         _, _, paths = dataset_paths(self.root, "HN_001")
         self.nib.save(self.nib.Nifti1Image(self.np.full((4, 4, 4), 99, dtype=self.np.uint16), self.np.diag([1., 2., 3., 1.])), str(paths[1]))

@@ -20,7 +20,7 @@ def _fill_holes_per_slice(volume, closing_kernel=None):
     workers = min(2, max(1, int(volume.shape[0])))
     if workers == 1:
         return np.stack([process(slice_mask) for slice_mask in volume], axis=0)
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="Gen3DModel-Air") as pool:
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="Med3DPipeline-Air") as pool:
         return np.stack(list(pool.map(process, volume)), axis=0)
 
 
@@ -29,7 +29,7 @@ def _parallel_slices(volume, process):
     workers = min(2, max(1, int(volume.shape[0])))
     if workers == 1:
         return np.stack([process(index, slice_mask) for index, slice_mask in enumerate(volume)], axis=0)
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="Gen3DModel-Air") as pool:
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="Med3DPipeline-Air") as pool:
         return np.stack(
             list(pool.map(lambda item: process(*item), enumerate(volume))),
             axis=0,

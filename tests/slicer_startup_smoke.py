@@ -18,7 +18,7 @@ try:
     ns = {"METADATA": metadata()}
     exec(compile((Path(__file__).resolve().parents[1] / "api/ui.py").read_text(encoding="utf-8"), "<ui>", "exec"), ns)
     def active_progress():
-        return [w for w in slicer.app.topLevelWidgets() if w.objectName == "Gen3DModelProcessingProgress" and w.isVisible()]
+        return [w for w in slicer.app.topLevelWidgets() if w.objectName == "Med3DPipelineProcessingProgress" and w.isVisible()]
     class Host:
         pending = None
         calls = 0
@@ -46,7 +46,7 @@ try:
         host.done({"effective_configuration": panel.requested})
     assert not panel._processing and panel.enabled
     assert not active_progress()
-    assert not slicer.app.property("Gen3DModelProcessing")
+    assert not slicer.app.property("Med3DPipelineProcessing")
     with patch.object(slicer.util, "errorDisplay"):
         panel.run_selected()
         panel.report_error(RuntimeError("Synthetic network failure"))
@@ -58,7 +58,7 @@ try:
     else:
         raise AssertionError("Invalid mode accepted")
     assert not active_progress()
-    assert not slicer.app.property("Gen3DModelProcessing")
+    assert not slicer.app.property("Med3DPipelineProcessing")
     panel.opacityTimer.stop()
     panel.deleteLater()
     slicer.app.processEvents()

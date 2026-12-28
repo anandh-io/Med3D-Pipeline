@@ -167,19 +167,19 @@ def confirm_continue_stop(message):
 
 def run_pipeline(outer_body=2, target="original", speed="normal", higher_order_resampling=False):
     """Show preparation before validation, GTV conversion or rollback copies."""
-    if slicer.app.property("Gen3DModelProcessing"):
-        raise RuntimeError("Gen3DModel is already processing a task.")
-    slicer.app.setProperty("Gen3DModelProcessing", True)
+    if slicer.app.property("Med3DPipelineProcessing"):
+        raise RuntimeError("Med3D Pipeline is already processing a task.")
+    slicer.app.setProperty("Med3DPipelineProcessing", True)
     progress = None
     owns_progress = False
     try:
         for widget in slicer.app.topLevelWidgets():
-            if widget.objectName == "Gen3DModelProcessingProgress":
+            if widget.objectName == "Med3DPipelineProcessingProgress":
                 progress = widget
                 break
         if progress is None:
             progress = qt.QProgressDialog("Preparing segmentation...", "", 0, 0, slicer.util.mainWindow())
-            progress.setObjectName("Gen3DModelProcessingProgress")
+            progress.setObjectName("Med3DPipelineProcessingProgress")
             progress.setWindowTitle(AI_TITLE)
             progress.setCancelButton(None)
             progress.setMinimumDuration(0)
@@ -195,7 +195,7 @@ def run_pipeline(outer_body=2, target="original", speed="normal", higher_order_r
             progress.close()
             if owns_progress:
                 progress.deleteLater()
-        slicer.app.setProperty("Gen3DModelProcessing", False)
+        slicer.app.setProperty("Med3DPipelineProcessing", False)
 
 
 def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_progress):
@@ -203,7 +203,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
     preflight_stage = ["initialization", preflight_started]
     def preparation(message):
         now = time.monotonic()
-        print("Gen3DModel startup: %s took %.3f s" % (preflight_stage[0], now - preflight_stage[1]), flush=True)
+        print("Med3D Pipeline startup: %s took %.3f s" % (preflight_stage[0], now - preflight_stage[1]), flush=True)
         preflight_stage[:] = [message, now]
         startup_progress.setLabelText(message)
         slicer.app.processEvents()
@@ -306,7 +306,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
         original_hide = existing_segmentation.GetHideFromEditors()
         original_save = existing_segmentation.GetSaveWithScene()
         rollback_display_id = existing_segmentation.GetDisplayNodeID()
-        rollback_node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "Gen3DModel rollback")
+        rollback_node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "Med3D Pipeline rollback")
         rollback_node.Copy(existing_segmentation)
         rollback_node.SetHideFromEditors(True)
         rollback_node.SetSaveWithScene(False)
@@ -318,7 +318,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             rollback_display.Copy(existing_segmentation.GetDisplayNode())
 
     preparation("Starting segmentation stages...")
-    print("Gen3DModel startup total: %.3f s" % (time.monotonic() - preflight_started), flush=True)
+    print("Med3D Pipeline startup total: %.3f s" % (time.monotonic() - preflight_started), flush=True)
     progressDialog = startup_progress
     # Use a quiet determinate bar.  The bar advances through a few meaningful
     # milestones, while its value is intentionally not shown as a percentage.
@@ -1173,7 +1173,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             # it complete so the display-preparation block does not run the
             # same full-volume partition a second time.
             partition_verified = True
-            print("Gen3DModel timing: final voxel ownership verification took %.3f s" % (time.monotonic() - finalization_started), flush=True)
+            print("Med3D Pipeline timing: final voxel ownership verification took %.3f s" % (time.monotonic() - finalization_started), flush=True)
             if rollback_node is not None and not body_only_checkpoint:
                 for name in protected_names:
                     original_id = rollback_node.GetSegmentation().GetSegmentIdBySegmentName(name)
@@ -1199,7 +1199,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                             raise RuntimeError("Could not create manual segment " + name)
             surface_started = time.monotonic()
             segmentation.CreateClosedSurfaceRepresentation()
-            print("Gen3DModel timing: final closed-surface generation took %.3f s" % (time.monotonic() - surface_started), flush=True)
+            print("Med3D Pipeline timing: final closed-surface generation took %.3f s" % (time.monotonic() - surface_started), flush=True)
         extraction_state["air_skipped"] = "air" not in run_tasks
         extraction_state["fat_skipped"] = False
         not_run_tasks = [task for task in planned_run_tasks if task not in run_tasks]

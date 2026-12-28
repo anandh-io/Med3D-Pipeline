@@ -6,13 +6,13 @@ import qt
 import slicer
 
 try:
-    path = Path(__file__).resolve().parents[1] / "extension/Gen3DModel/Gen3DModel.py"
-    spec = importlib.util.spec_from_file_location("Gen3DModel", path)
+    path = Path(__file__).resolve().parents[1] / "extension/Med3DPipeline/Med3DPipeline.py"
+    spec = importlib.util.spec_from_file_location("Med3DPipeline", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     parent = slicer.qMRMLWidget()
     parent.setLayout(qt.QVBoxLayout())
-    widget = module.Gen3DModelWidget(parent)
+    widget = module.Med3DPipelineWidget(parent)
     widget.setup()
     widget.moduleActive = True
     widget.timer.stop()
@@ -21,7 +21,7 @@ try:
     popup.setText("Synthetic modal popup test")
     checked = []
     def check_and_close():
-        checked.append(popup.windowTitle == "Gen3DModel" and not popup.windowIcon.isNull())
+        checked.append(popup.windowTitle == module.AI_TITLE and not popup.windowIcon.isNull())
         popup.accept()
     qt.QTimer.singleShot(350, check_and_close)
     popup.exec_()

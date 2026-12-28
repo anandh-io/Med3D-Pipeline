@@ -1,6 +1,6 @@
-# Gen3DModel
+# Med3D Pipeline
 
-Gen3DModel is the Slicer module for the CT segmentation and 3D-modeling
+Med3D Pipeline is the Slicer module for the CT segmentation and 3D-modeling
 pipeline. The Python file in this folder is a small local Slicer loader; the
 main UI and processing source are supplied by the configured HTTPS API.
 
@@ -8,7 +8,7 @@ main UI and processing source are supplied by the configured HTTPS API.
 
 There are two runtime parts:
 
-1. **Local loader (`Gen3DModel.py`)** creates the Slicer panel, reads the
+1. **Local loader (`Med3DPipeline.py`)** creates the Slicer panel, reads the
    selected CT, downloads the current UI, validates returned artifacts, and
    executes the generated script inside the local Slicer process.
 2. **Pipeline API** validates configuration and returns the current UI or a
@@ -58,7 +58,7 @@ current operation before it can stop safely.
 | Route | Purpose |
 | --- | --- |
 | `GET /version` | Build/schema fingerprint used by the loader. |
-| `GET /ui` | Current Gen3DModel panel source. |
+| `GET /ui` | Current Med3D Pipeline panel source. |
 | `POST /pipeline` | Validates settings and returns a local artifact. |
 | `GET /ct-enhancement` | Optional CT enhancement script. |
 | `GET /extension/download` | Password-protected extension ZIP. |
@@ -71,9 +71,9 @@ download/reinstallation.
 ## Installation
 
 1. Extract the extension ZIP into a permanent folder.
-2. Add the folder containing `Gen3DModel.py` to Slicer's Additional Module
+2. Add the folder containing `Med3DPipeline.py` to Slicer's Additional Module
    Paths (`Edit > Application Settings > Modules`).
-3. Remove older duplicate Gen3DModel paths and restart Slicer.
+3. Remove older duplicate Med3D Pipeline paths and restart Slicer.
 
 The parent `extension/README.md` contains full installation and download
 authentication instructions. The bundled installer can also be run from the
@@ -81,7 +81,7 @@ Slicer Python console with `runpy.run_path(...)`.
 
 ## Configuration and security
 
-The server's `GEN3DMODEL_PUBLIC_URL` controls the HTTPS base URL embedded in
+The server's `MED3DPIPELINE_PUBLIC_URL` controls the HTTPS base URL embedded in
 new loaders and installers. `SOLIDBODY_API_TOKEN` protects downloads and
 authenticated configuration routes. No API key is stored in this extension.
 
@@ -93,7 +93,7 @@ workflow.
 ## Troubleshooting
 
 - **Old UI appears:** remove duplicate module paths and check
-  `slicer.util.modulePath("Gen3DModel")`.
+  `slicer.util.modulePath("Med3DPipeline")`.
 - **Download authentication fails:** use the administrator-provided username
   and API key as the browser password.
 - **Pipeline unavailable:** check the API `/health`/`/version` response and

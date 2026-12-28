@@ -56,7 +56,7 @@ class UiTests(unittest.TestCase):
         self.assertIs(result["higher_order_resampling"], False)
 
     def test_extension_rejects_changed_artifact_before_execution(self):
-        source = ROOT / "extension/Gen3DModel/Gen3DModel.py"
+        source = ROOT / "extension/Med3DPipeline/Med3DPipeline.py"
         tree = ast.parse(source.read_text(encoding="utf-8"))
         function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "execute_artifact")
         namespace = {"hashlib": hashlib}
@@ -70,10 +70,10 @@ class UiTests(unittest.TestCase):
 
     def test_rejected_request_does_not_prompt_for_key(self):
         import queue
-        path = ROOT / "extension/Gen3DModel/Gen3DModel.py"
+        path = ROOT / "extension/Med3DPipeline/Med3DPipeline.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         error = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AuthenticationError")
-        widget = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Gen3DModelWidget")
+        widget = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Med3DPipelineWidget")
         poll = next(n for n in widget.body if isinstance(n, ast.FunctionDef) and n.name == "poll")
         prompts = []
         namespace = {"slicer": SimpleNamespace(util=SimpleNamespace(errorDisplay=lambda message: None)), "queue": queue, "qt": SimpleNamespace(QLineEdit=SimpleNamespace(Password=2),

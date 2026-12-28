@@ -1,9 +1,9 @@
-set(MODULE_NAME Gen3DMonitor)
+set(MODULE_NAME Med3DStudio)
 slicerMacroBuildScriptedModule(
   NAME ${MODULE_NAME}
   SCRIPTS ${MODULE_NAME}.py
   RESOURCES
-    Resources/Icons/Gen3DMonitor.png
+    Resources/Icons/Med3DStudio.png
     Resources/Icons/monitor_mouse.svg
     Resources/Icons/monitor_paint.svg
     Resources/Icons/monitor_erase.svg

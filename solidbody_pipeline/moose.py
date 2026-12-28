@@ -45,7 +45,7 @@ def _qt_text(value):
 def _dependency_error():
     raise RuntimeError(
         "Skeleton library is required for vertebra/rib segmentation. Install "
-        "it with Gen3DModel → Check Dependencies, then retry."
+        "it with Med3D Pipeline → Check Dependencies, then retry."
     )
 
 
@@ -161,7 +161,7 @@ def run_moose_tasks(slicer, volume, ct, update_progress, device="gpu"):
 
     import nibabel  # noqa: F401  # validated by Check Dependencies
 
-    work = Path(tempfile.mkdtemp(prefix="Gen3DModel_MOOSE_"))
+    work = Path(tempfile.mkdtemp(prefix="Med3DPipeline_MOOSE_"))
     input_path = work / "input.nii.gz"
     output_root = work / "output"
     output_root.mkdir()

@@ -53,7 +53,7 @@ def make_outer_body_hollow():
     if not np.all(np.isfinite(spacing)) or np.any(spacing <= 0):
         raise ValueError("Invalid CT spacing.")
     progress = qt.QProgressDialog("Preparing body...", "", 0, 5, slicer.util.mainWindow())
-    progress.setWindowTitle("Gen3DModel")
+    progress.setWindowTitle("Med3D Pipeline")
     progress.setCancelButton(None)
     progress.setMinimumDuration(0)
     progress.setAutoClose(False)

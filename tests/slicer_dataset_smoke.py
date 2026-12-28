@@ -28,7 +28,7 @@ try:
     class Host:
         pending = None
         def popup_icon(self):
-            return qt.QIcon(str(root / "extension/Gen3DModel/Resources/Icons/Gen3DModel.png"))
+            return qt.QIcon(str(root / "extension/Med3DPipeline/Resources/Icons/Med3DPipeline.png"))
     panel = ui_namespace["create_panel"](Host())
     assert panel.fields["tasks"].checks["all"].checked
     panel.fields["tasks"].set_tasks(["air"])
@@ -45,7 +45,7 @@ try:
     checked_dialog = []
     def close_export_dialog():
         for widget in slicer.app.topLevelWidgets():
-            if isinstance(widget, qt.QDialog) and widget.windowTitle == "Gen3DModel — Export Dataset":
+            if isinstance(widget, qt.QDialog) and widget.windowTitle == "Med3D Pipeline — Export Dataset":
                 assert any(button.text == "Export" for button in widget.findChildren("QPushButton"))
                 number = next(field for field in widget.findChildren("QLineEdit") if field.objectName == "DatasetPatientNumber")
                 assert number.text.isdigit()

@@ -64,14 +64,14 @@ def rtstruct_gtv_mask(slicer, volume):
     import time
     started = time.monotonic()
     source_segmentation = node.GetSegmentation()
-    print("Gen3DModel GTV: source representation=%s; contours=%d; preparing only selected %s" % (
+    print("Med3D Pipeline GTV: source representation=%s; contours=%d; preparing only selected %s" % (
         source_segmentation.GetSourceRepresentationName(),
         source_segmentation.GetNumberOfSegments(), name), flush=True)
     # Exporting from the full RTSTRUCT can convert every contour to a binary
     # labelmap. Isolate one segment and retain the source conversion parameters.
     # Neither source representations nor source masks are modified.
     temporary = slicer.mrmlScene.AddNewNodeByClass(
-        "vtkMRMLSegmentationNode", "Gen3DModel temporary GTV conversion"
+        "vtkMRMLSegmentationNode", "Med3D Pipeline temporary GTV conversion"
     )
     temporary.SetHideFromEditors(True)
     temporary.SetSaveWithScene(False)
@@ -81,10 +81,10 @@ def rtstruct_gtv_mask(slicer, volume):
         isolated.CopyConversionParameters(source_segmentation)
         if not isolated.CopySegmentFromSegmentation(source_segmentation, segment_id):
             raise RuntimeError("Could not isolate the selected RTSTRUCT GTV.")
-        print("Gen3DModel GTV: single-contour copy took %.3f s" % (time.monotonic() - started), flush=True)
+        print("Med3D Pipeline GTV: single-contour copy took %.3f s" % (time.monotonic() - started), flush=True)
         conversion_started = time.monotonic()
         mask = slicer.util.arrayFromSegmentBinaryLabelmap(temporary, segment_id, volume).astype(bool)
-        print("Gen3DModel GTV: single-contour conversion/export took %.3f s; CT grid=%s" % (
+        print("Med3D Pipeline GTV: single-contour conversion/export took %.3f s; CT grid=%s" % (
             time.monotonic() - conversion_started, mask.shape), flush=True)
     finally:
         display = temporary.GetDisplayNode()

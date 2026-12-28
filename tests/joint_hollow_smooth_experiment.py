@@ -21,7 +21,7 @@ class NewCTHollow:
         self.worker_parameters.SetSaveWithScene(False)
         self.worker_editor.setMRMLSegmentEditorNode(self.worker_parameters)
         self.window = qt.QDialog(slicer.util.mainWindow())
-        self.window.setWindowTitle('Gen3DModel — Body Hollow')
+        self.window.setWindowTitle('Med3D Pipeline — Body Hollow')
         self.window.setMinimumWidth(420)
         layout = qt.QVBoxLayout(self.window)
         self.ct = slicer.qMRMLNodeComboBox()
@@ -104,7 +104,7 @@ class NewCTHollow:
             self.status.text = 'Cut away posterior bed/support with Scissors. Then click step 2. No Closing will be applied.'
         except Exception as error:
             self.status.text = str(error)
-            slicer.util.errorDisplay(str(error), windowTitle='Gen3DModel')
+            slicer.util.errorDisplay(str(error), windowTitle='Med3DPipeline')
 
     def finish(self):
         progress = None
@@ -114,7 +114,7 @@ class NewCTHollow:
             if self.body is None or self.body.GetScene() is None or self.volume.GetScene() is None:
                 raise RuntimeError('Prepare the Body first.')
             progress = qt.QProgressDialog('Preparing your cut Body...', '', 0, 4, self.window)
-            progress.setWindowTitle('Gen3DModel')
+            progress.setWindowTitle('Med3D Pipeline')
             progress.setCancelButton(None)
             progress.setMinimumDuration(0)
             progress.setAutoClose(False)
@@ -189,7 +189,7 @@ class NewCTHollow:
             if self.body is not None and self.body.GetScene() is not None:
                 self.body.GetDisplayNode().SetVisibility(True)
             self.status.text = str(error)
-            slicer.util.errorDisplay(str(error), windowTitle='Gen3DModel')
+            slicer.util.errorDisplay(str(error), windowTitle='Med3DPipeline')
         finally:
             if progress is not None:
                 progress.close()

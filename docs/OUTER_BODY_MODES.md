@@ -46,7 +46,7 @@ Example API configuration
 
     {"configuration":{"outer_body":2,"SKIN_LAYER_VOXELS":1}}
 
-Deploy the API and pipeline together, then reload Gen3DModel. Generate Body
+Deploy the API and pipeline together, then reload Med3D Pipeline. Generate Body
 again to change the shell on an older result. Rebuild dependent labels together
 on a fresh result to avoid conflicts with existing corrections. Resuming a
 matching scene reuses its saved geometry. New results store the reduced

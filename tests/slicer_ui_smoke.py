@@ -40,13 +40,13 @@ try:
     panel.reset()
     assert panel.fields["HU_MIN"].enabled
     import importlib.util
-    module_file = root / "extension/Gen3DModel/Gen3DModel.py"
-    spec = importlib.util.spec_from_file_location("Gen3DModel", module_file)
+    module_file = root / "extension/Med3DPipeline/Med3DPipeline.py"
+    spec = importlib.util.spec_from_file_location("Med3DPipeline", module_file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     parent = slicer.qMRMLWidget()
     parent.setLayout(qt.QVBoxLayout())
-    widget = module.Gen3DModelWidget(parent)
+    widget = module.Med3DPipelineWidget(parent)
     widget.setup()
     code = "import json\nMETADATA = json.loads(" + repr(json.dumps(metadata())) + ")\n" + (root / "api/ui.py").read_text(encoding="utf-8")
     widget.install_ui(code)
@@ -97,7 +97,7 @@ try:
     closed = []
     def close_pipeline_popup():
         for window in slicer.app.topLevelWidgets():
-            if isinstance(window, qt.QProgressDialog) and window.windowTitle == "Gen3DModel":
+            if isinstance(window, qt.QProgressDialog) and window.windowTitle == pipeline.AI_TITLE:
                 window.close()
                 closed.append(window)
     qt.QTimer.singleShot(0, close_pipeline_popup)

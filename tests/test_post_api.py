@@ -156,7 +156,7 @@ class RegistryTests(unittest.TestCase):
                            and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "_sources")
         sources = ast.literal_eval(source_node.value)
         captured = {}
-        capture_module = ModuleType("_gen3dmodel_test_capture")
+        capture_module = ModuleType("_med3dpipeline_test_capture")
         capture_module.capture = lambda name, value: captured.__setitem__(name, value)
         for name in ORDER:
             if name == "config":
@@ -167,7 +167,7 @@ class RegistryTests(unittest.TestCase):
             imports = [n for n in actual.body if isinstance(n, ast.ImportFrom) and n.level == 1 and n.module == "config"]
             names = [alias.asname or alias.name for n in imports for alias in n.names]
             stub = "\n".join(ast.unparse(n) for n in imports)
-            stub += "\nfrom _gen3dmodel_test_capture import capture\n"
+            stub += "\nfrom _med3dpipeline_test_capture import capture\n"
             stub += "capture(" + repr(name) + ", {k: globals()[k] for k in " + repr(names) + "})\n"
             if name == "pipeline":
                 stub += "def run_pipeline(**kwargs):\n    capture('arguments', kwargs)\n"

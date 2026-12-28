@@ -19,8 +19,26 @@ class HostingTests(unittest.TestCase):
             self.assertEqual(headers[b"cache-control"], b"no-store")
             compile(code, path, "exec")
 
+    def test_both_packages_use_slicer_module_ids_and_display_titles(self):
+        from api.hosting import extension_zip, monitor_extension_zip
+        from io import BytesIO
+        from zipfile import ZipFile
+        for build, root, name, title in (
+            (extension_zip, "Med3DPipeline-extension/", "Med3DPipeline", "Med3D Pipeline"),
+            (monitor_extension_zip, "", "Med3DStudio", "Med3D Studio"),
+        ):
+            with self.subTest(name=name), ZipFile(BytesIO(build())) as archive:
+                folder = root + name + "/"
+                source = archive.read(folder + name + ".py").decode()
+                compile(source, name + ".py", "exec")
+                self.assertIn('NAME = "' + title + '"', source)
+                self.assertIn("class " + name + "Widget(", source)
+                self.assertIn("selectModule(MODULE_ID)", source)
+                self.assertIn("set(MODULE_NAME " + name + ")", archive.read(folder + "CMakeLists.txt").decode())
+                self.assertTrue(archive.read(folder + "Resources/Icons/" + name + ".png").startswith(b"\x89PNG"))
+
     def test_origin_can_be_changed_in_one_place(self):
-        with patch.dict(os.environ, {"GEN3DMODEL_PUBLIC_URL": "https://new.example.test"}):
+        with patch.dict(os.environ, {"MED3DPIPELINE_PUBLIC_URL": "https://new.example.test"}):
             self.assertIn("BASE_URL = 'https://new.example.test'", module_code())
             self.assertIn("BASE_URL = 'https://new.example.test'", installer_code())
 
@@ -34,13 +52,13 @@ class HostingTests(unittest.TestCase):
         with patch.dict(sys.modules, {"qt": SimpleNamespace(), "slicer": fake_slicer}):
             exec(installer_code(), namespace)
         assets = {"/module.py": module_code().encode(),
-                  "/icon.png": (ROOT / "extension/Gen3DModel/Resources/Icons/Gen3DModel.png").read_bytes()}
+                  "/icon.png": (ROOT / "extension/Med3DPipeline/Resources/Icons/Med3DPipeline.png").read_bytes()}
         namespace["download"] = lambda path, kind: assets[path]
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)/"module"
             namespace["install"](target)
-            self.assertEqual((target/"Gen3DModel.py").read_bytes(), assets["/module.py"])
-            self.assertEqual((target/"Resources/Icons/Gen3DModel.png").read_bytes(), assets["/icon.png"])
+            self.assertEqual((target/"Med3DPipeline.py").read_bytes(), assets["/module.py"])
+            self.assertEqual((target/"Resources/Icons/Med3DPipeline.png").read_bytes(), assets["/icon.png"])
             self.assertEqual(stored["Modules/AdditionalPaths"], ["existing-module", str(target.resolve())])
             namespace["install"](target)
             self.assertEqual(len(stored["Modules/AdditionalPaths"]), 2)
@@ -52,7 +70,7 @@ class HostingTests(unittest.TestCase):
             namespace["download"] = lambda *args: self.fail("Bundled installer must use local files")
             offline_target = Path(directory)/"offline"
             namespace["install"](offline_target)
-            self.assertTrue((offline_target/"Gen3DModel.py").is_file())
+            self.assertTrue((offline_target/"Med3DPipeline.py").is_file())
 
 
 class ZipDownloadTests(unittest.TestCase):
@@ -63,13 +81,13 @@ class ZipDownloadTests(unittest.TestCase):
         from zipfile import ZipFile
         def basic(user, password):
             return "Basic " + base64.b64encode((user + ":" + password).encode()).decode()
-        with patch.dict(os.environ, {"SOLIDBODY_API_TOKEN": "zip-test-secret", "GEN3DMODEL_DOWNLOAD_USERNAME": "gen3dmodel"}):
-            for authorization in (None, "Bearer zip-test-secret", basic("wrong", "zip-test-secret"), basic("gen3dmodel", "wrong")):
+        with patch.dict(os.environ, {"SOLIDBODY_API_TOKEN": "zip-test-secret", "MED3DPIPELINE_DOWNLOAD_USERNAME": "med3dpipeline"}):
+            for authorization in (None, "Bearer zip-test-secret", basic("wrong", "zip-test-secret"), basic("med3dpipeline", "wrong")):
                 status, headers, _ = asyncio.run(http("GET", "/extension/download", token=None, authorization=authorization))
                 self.assertEqual(status, 401)
                 self.assertTrue(headers[b"www-authenticate"].startswith(b"Basic "))
             status, headers, data = asyncio.run(http("GET", "/extension/download", token=None,
-                authorization=basic("gen3dmodel", "zip-test-secret")))
+                authorization=basic("med3dpipeline", "zip-test-secret")))
         self.assertEqual(status, 200)
         self.assertIn(b"attachment", headers[b"content-disposition"])
         self.assertEqual(headers[b"cache-control"], b"no-store")
@@ -78,10 +96,10 @@ class ZipDownloadTests(unittest.TestCase):
             for name in archive.namelist():
                 self.assertNotIn("..", name.split("/"))
                 self.assertNotIn(b"zip-test-secret", archive.read(name))
-            code = archive.read("Gen3DModel-extension/Gen3DModel/Gen3DModel.py")
-            compile(code, "Gen3DModel.py", "exec")
-            self.assertIn(b"Additional module paths", archive.read("Gen3DModel-extension/README.md"))
-            self.assertTrue(archive.read("Gen3DModel-extension/Gen3DModel/Resources/Icons/Gen3DModel.png").startswith(b"\x89PNG"))
+            code = archive.read("Med3DPipeline-extension/Med3DPipeline/Med3DPipeline.py")
+            compile(code, "Med3DPipeline.py", "exec")
+            self.assertIn(b"Additional module paths", archive.read("Med3DPipeline-extension/README.md"))
+            self.assertTrue(archive.read("Med3DPipeline-extension/Med3DPipeline/Resources/Icons/Med3DPipeline.png").startswith(b"\x89PNG"))
 
 
     @unittest.skipIf(app is None, "FastAPI required")
@@ -90,13 +108,13 @@ class ZipDownloadTests(unittest.TestCase):
         from io import BytesIO
         from zipfile import ZipFile
         from api import hosting
-        authorization = "Basic " + base64.b64encode(b"gen3dmodel:test-key").decode()
+        authorization = "Basic " + base64.b64encode(b"med3dpipeline:test-key").decode()
         source = module_code()
-        with patch.dict(os.environ, {"SOLIDBODY_API_TOKEN": "test-key", "GEN3DMODEL_DOWNLOAD_USERNAME": "gen3dmodel"}):
+        with patch.dict(os.environ, {"SOLIDBODY_API_TOKEN": "test-key", "MED3DPIPELINE_DOWNLOAD_USERNAME": "med3dpipeline"}):
             for revision in ("first", "second"):
                 with patch.object(hosting, "module_code", return_value=source + "\n# " + revision):
                     status, _, data = asyncio.run(http("GET", "/extension/download", token=None, authorization=authorization))
                 self.assertEqual(status, 200)
                 with ZipFile(BytesIO(data)) as archive:
-                    code = archive.read("Gen3DModel-extension/Gen3DModel/Gen3DModel.py").decode()
+                    code = archive.read("Med3DPipeline-extension/Med3DPipeline/Med3DPipeline.py").decode()
                     self.assertTrue(code.endswith("# " + revision))

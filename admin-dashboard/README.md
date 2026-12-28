@@ -1,4 +1,4 @@
-# Gen3D Monitor Admin
+# Med3D Studio Admin
 
 Deploy this folder as an independent Node service rooted at `admin-dashboard`. Use Node 22.12 or newer.
 

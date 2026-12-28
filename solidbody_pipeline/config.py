@@ -1,7 +1,7 @@
 """User-adjustable parameters and shared segment names."""
 
 # Product identity shared by the pipeline and generated API artifact.
-NAME = "Gen3DModel"
+NAME = "Med3D Pipeline"
 VERSION = 2.0
 DISPLAY_NAME = "%s v%.1f" % (NAME, VERSION)
 AI_TITLE = "%s AI v%.1f" % (NAME, VERSION)

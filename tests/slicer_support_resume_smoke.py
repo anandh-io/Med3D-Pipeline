@@ -90,7 +90,7 @@ def check_resume():
 
 try:
     check_resume()
-    print("GEN3D_SUPPORT_RESUME_PASSED", flush=True)
+    print("MED3D_SUPPORT_RESUME_PASSED", flush=True)
     slicer.app.exit(0)
 except BaseException:
     traceback.print_exc()

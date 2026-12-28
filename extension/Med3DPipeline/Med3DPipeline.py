@@ -14,15 +14,16 @@ import vtk
 from slicer.ScriptedLoadableModule import ScriptedLoadableModule, ScriptedLoadableModuleWidget
 
 BASE_URL = "https://scripts-iitmed.vercel.app"
-NAME = "Gen3DModel"
+MODULE_ID = "Med3DPipeline"
+NAME = "Med3D Pipeline"
 VERSION = 2.0
 DISPLAY_NAME = "%s v%.1f" % (NAME, VERSION)
 AI_TITLE = NAME + " AI v%.1f" % VERSION
 UI_STYLE = """
 QWidget { font-size: 12px; }
-QFrame#Gen3DHeader { background: palette(base); border: 1px solid palette(mid); border-radius: 6px; }
-QLabel#Gen3DTitle { color: palette(text); font-size: 17px; font-weight: bold; }
-QLabel#Gen3DSubtitle { color: palette(text); font-size: 11px; }
+QFrame#Med3DHeader { background: palette(base); border: 1px solid palette(mid); border-radius: 6px; }
+QLabel#Med3DTitle { color: palette(text); font-size: 17px; font-weight: bold; }
+QLabel#Med3DSubtitle { color: palette(text); font-size: 11px; }
 QLabel#SectionHint { color: palette(text); font-size: 11px; font-weight: normal; padding-bottom: 5px; }
 QLabel#VolumeInfo, QLabel#ResultStatus { background: palette(alternate-base); color: palette(text);
     border-left: 2px solid #1976D2; border-radius: 3px; padding: 5px; font-weight: normal; }
@@ -48,7 +49,7 @@ QComboBox:hover { border-color: #1976D2; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: top right;
     width: 23px; border: none; border-left: 1px solid palette(midlight);
     background: palette(alternate-base); border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
-QComboBox::down-arrow { image: url("GEN3D_ARROW_PATH"); width: 12px; height: 8px; border: none; }
+QComboBox::down-arrow { image: url("MED3D_ARROW_PATH"); width: 12px; height: 8px; border: none; }
 QComboBox QAbstractItemView { background: palette(base); color: palette(text);
     border: 1px solid palette(mid); padding: 0px; outline: none; font-size: 12px;
     selection-background-color: #1976D2; selection-color: white; }
@@ -65,9 +66,9 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 # Cache the chevron locally so Qt renders a real arrow on every platform.
 import tempfile as _ui_tempfile
 from pathlib import Path as _UIPath
-_arrow_file = _UIPath(_ui_tempfile.gettempdir()) / "gen3dmodel-dropdown-chevron-v1.svg"
+_arrow_file = _UIPath(_ui_tempfile.gettempdir()) / "med3dpipeline-dropdown-chevron-v1.svg"
 _arrow_file.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8" viewBox="0 0 12 8"><path d="M2 2 L6 6 L10 2" fill="none" stroke="#1976D2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>', encoding="utf-8")
-UI_STYLE = UI_STYLE.replace("GEN3D_ARROW_PATH", _arrow_file.as_posix())
+UI_STYLE = UI_STYLE.replace("MED3D_ARROW_PATH", _arrow_file.as_posix())
 UI_STYLE += "\nQLabel#VolumeInfo { background: #F0F1F3; border: none; border-radius: 4px; color: #30343B; padding: 5px 7px; font-size: 11px; font-weight: normal; }\n"
 
 ACKNOWLEDGEMENT_TEXT = """<p><b>%s</b> - Developed by Anandh S, IIT Madras.</p>
@@ -115,15 +116,15 @@ def execute_artifact(response):
         raise ValueError("Invalid processing artifact")
     started = time.monotonic()
     compiled = compile(raw, "<SolidBody API>", "exec")
-    print("Gen3DModel startup: compiled %d-byte artifact in %.3f s" % (len(raw), time.monotonic() - started), flush=True)
+    print("Med3D Pipeline startup: compiled %d-byte artifact in %.3f s" % (len(raw), time.monotonic() - started), flush=True)
     exec(compiled, {"__name__": "__main__"})
 
 
-class Gen3DModel(ScriptedLoadableModule):
+class Med3DPipeline(ScriptedLoadableModule):
     def __init__(self, parent):
         super().__init__(parent)
         parent.title = NAME
-        parent.icon = qt.QIcon(str(Path(__file__).resolve().parent / "Resources/Icons/Gen3DModel.png"))
+        parent.icon = qt.QIcon(str(Path(__file__).resolve().parent / "Resources/Icons/Med3DPipeline.png"))
         parent.categories = ["Segmentation"]
         parent.contributors = ["Anandh S (IIT Madras)"]
         parent.helpText = ""
@@ -141,20 +142,20 @@ class Gen3DModel(ScriptedLoadableModule):
         toolbars = main_window.findChildren("QToolBar")
         # Remove the separate toolbar created by earlier module versions.
         for bar in toolbars:
-            if bar.objectName == "Gen3DModelToolBar":
+            if bar.objectName == "Med3DPipelineToolBar":
                 main_window.removeToolBar(bar)
                 bar.hide()
                 bar.deleteLater()
         toolbar = main_window.moduleSelector()
         if toolbar is None:
             return  # Startup callback will retry once core toolbars exist.
-        if any(action.objectName == "Gen3DModelOpenAction"
+        if any(action.objectName == "Med3DPipelineOpenAction"
                for action in toolbar.actions()):
             return
         action = qt.QAction(self.parent.icon, NAME, toolbar)
-        action.setObjectName("Gen3DModelOpenAction")
+        action.setObjectName("Med3DPipelineOpenAction")
         action.setToolTip("Open " + NAME)
-        action.connect("triggered()", lambda: slicer.util.selectModule(NAME))
+        action.connect("triggered()", lambda: slicer.util.selectModule(MODULE_ID))
         # Place before the Modules label at the start of the selector toolbar.
         actions = list(toolbar.actions())
         toolbar.insertAction(actions[0] if actions else None, action)
@@ -162,7 +163,7 @@ class Gen3DModel(ScriptedLoadableModule):
         self.toolbarAction = action
 
 
-class Gen3DModelWidget(ScriptedLoadableModuleWidget):
+class Med3DPipelineWidget(ScriptedLoadableModuleWidget):
     def setup(self):
         # Omit Slicer's developer-only Reload & Test section.
         self.parent.setStyleSheet(UI_STYLE)
@@ -181,16 +182,16 @@ class Gen3DModelWidget(ScriptedLoadableModuleWidget):
         self.show3DButton.enabled = False
         self.show3DButton.toolTip = "Show the generated segmentation in the 3D view."
         brand = qt.QFrame()
-        brand.setObjectName("Gen3DHeader")
+        brand.setObjectName("Med3DHeader")
         brand_layout = qt.QHBoxLayout(brand)
         brand_layout.setContentsMargins(8, 6, 8, 6)
         brand_layout.setSpacing(8)
         logo = qt.QLabel()
-        icon = qt.QIcon(str(Path(__file__).resolve().parent / "Resources/Icons/Gen3DModel.png"))
+        icon = qt.QIcon(str(Path(__file__).resolve().parent / "Resources/Icons/Med3DPipeline.png"))
         logo.setPixmap(icon.pixmap(36, 36))
         brand_layout.addWidget(logo)
         title = qt.QLabel(NAME)
-        title.setObjectName("Gen3DTitle")
+        title.setObjectName("Med3DTitle")
         font = title.font
         font.setBold(True)
         font.setPointSize(12)
@@ -208,7 +209,7 @@ class Gen3DModelWidget(ScriptedLoadableModuleWidget):
         title_row.addWidget(version)
         heading.addLayout(title_row)
         subtitle = qt.QLabel("CT Auto Segmentation Pipeline")
-        subtitle.setObjectName("Gen3DSubtitle")
+        subtitle.setObjectName("Med3DSubtitle")
         subtitle.wordWrap = False
         heading.addWidget(subtitle)
         brand_layout.addLayout(heading)
@@ -390,7 +391,7 @@ class Gen3DModelWidget(ScriptedLoadableModuleWidget):
         self.exportLayout.addLayout(type_row)
         path_row = qt.QHBoxLayout()
         path_row.addWidget(qt.QLabel("Path"))
-        saved_export_root = str(slicer.app.settings().value("Gen3DModel/ExportRoot", "")).strip()
+        saved_export_root = str(slicer.app.settings().value("Med3DPipeline/ExportRoot", slicer.app.settings().value("Gen3DModel/ExportRoot", ""))).strip()
         default_export_root = str(Path.home() / "Downloads")
         self.exportPath = qt.QLineEdit(saved_export_root or default_export_root)
         self.exportPath.setPlaceholderText("Select an export folder")
@@ -426,7 +427,7 @@ class Gen3DModelWidget(ScriptedLoadableModuleWidget):
         selected = qt.QFileDialog.getExistingDirectory(self, "Select export folder", self.exportPath.text)
         if selected:
             self.exportPath.text = selected
-            slicer.app.settings().setValue("Gen3DModel/ExportRoot", selected)
+            slicer.app.settings().setValue("Med3DPipeline/ExportRoot", selected)
 
     def _export_type_changed(self):
         if hasattr(self, "stlContainer"):
@@ -525,7 +526,7 @@ class Gen3DModelWidget(ScriptedLoadableModuleWidget):
         self.moduleActive = False
 
     def popup_icon(self):
-        return qt.QIcon(str(Path(__file__).resolve().parent / "Resources/Icons/Gen3DModel.png"))
+        return qt.QIcon(str(Path(__file__).resolve().parent / "Resources/Icons/Med3DPipeline.png"))
 
     def theme_popups(self):
         if not self.moduleActive:
@@ -538,13 +539,13 @@ class Gen3DModelWidget(ScriptedLoadableModuleWidget):
             if not popup.isVisible():
                 continue
             title = popup.windowTitle
-            if not popup.inherits("QMessageBox") and not any(word in title for word in ("Gen3DModel", "Segmentation", "CT ", "Export", "Slicer error", "Confirm", "Run processing", "Body Complete", "Internal Segmentation")):
+            if not popup.inherits("QMessageBox") and not any(word in title for word in (NAME, "Segmentation", "CT ", "Export", "Slicer error", "Confirm", "Run processing", "Body Complete", "Internal Segmentation")):
                 continue
-            if not popup.property("Gen3DModelThemed"):
+            if not popup.property("Med3DPipelineThemed"):
                 popup.setWindowIcon(self.popup_icon())
                 popup.setWindowTitle(AI_TITLE)
                 popup.setStyleSheet(self.parent.styleSheet)
-                popup.setProperty("Gen3DModelThemed", True)
+                popup.setProperty("Med3DPipelineThemed", True)
 
     def refresh_ct_availability(self):
         available = any(node.GetImageData() is not None
@@ -594,8 +595,8 @@ class Gen3DModelWidget(ScriptedLoadableModuleWidget):
             slicer.util.errorDisplay(str(error))
 
     def install_ui(self, code):
-        namespace = {"__name__": "gen3dmodel_remote_ui"}
-        exec(compile(code, "<Gen3DModel API UI>", "exec"), namespace)
+        namespace = {"__name__": "med3dpipeline_remote_ui"}
+        exec(compile(code, "<Med3D Pipeline API UI>", "exec"), namespace)
         self.parent.setStyleSheet(namespace.get("UI_STYLE", UI_STYLE))
         panel = namespace["create_panel"](self)
         if self.panel is not None:

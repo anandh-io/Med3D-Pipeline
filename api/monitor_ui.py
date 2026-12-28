@@ -1,4 +1,4 @@
-"""Server-owned UI for the separate Gen3D clinical monitoring module.
+"""Server-owned UI for the separate Med3D Studio clinical monitoring module.
 
 This intentionally contains only access verification, Login/Logout, and the
 online status/dashboard shell. Monitoring metrics can be added later without
@@ -39,6 +39,7 @@ class MonitorPanel(qt.QWidget):
     def __init__(self, host):
         super().__init__()
         self.host = host
+        self.module_id = type(host).__name__.removesuffix("Widget")
         self._token = ""
         self._operator_name = ""
         self._monitor_session_id = ""
@@ -85,7 +86,7 @@ class MonitorPanel(qt.QWidget):
         heading.setSpacing(1)
         title_row = qt.QHBoxLayout()
         title_row.setContentsMargins(0, 0, 0, 0)
-        title = qt.QLabel("Gen3DMonitor")
+        title = qt.QLabel("Med3D Studio")
         title.setObjectName("MonitorTitle")
         title_row.addWidget(title)
         title_row.addStretch(1)
@@ -126,7 +127,7 @@ class MonitorPanel(qt.QWidget):
         acknowledgement.setSizePolicy(qt.QSizePolicy.Expanding, qt.QSizePolicy.Maximum)
         acknowledgement.setFixedHeight(30)
         acknowledgement.setStyleSheet("ctkCollapsibleButton { border-top: 1px solid #8ED8BA; padding-top: 6px; margin-top: 3px; }")
-        acknowledgement_text = qt.QLabel("<b>Gen3DMonitor v1.0</b> - Clinical workflow monitoring shell.<br><br>Built for medical teams to review authenticated workflow usage. Monitoring metrics and slice-level audit views will be added through the API in a later phase.")
+        acknowledgement_text = qt.QLabel("<b>Med3D Studio v1.0</b> - Clinical workflow monitoring shell.<br><br>Built for medical teams to review authenticated workflow usage. Monitoring metrics and slice-level audit views will be added through the API in a later phase.")
         acknowledgement_text.wordWrap = True
         acknowledgement_text.setStyleSheet("color: #344054; font-size: 11px; padding: 6px 8px 8px 8px;")
         qt.QVBoxLayout(acknowledgement).addWidget(acknowledgement_text)
@@ -147,7 +148,7 @@ class MonitorPanel(qt.QWidget):
         self.tokenEdit = qt.QLineEdit()
         self.tokenEdit.setEchoMode(qt.QLineEdit.Password)
         self.tokenEdit.setPlaceholderText("Access token")
-        self.tokenEdit.setText(str(slicer.app.settings().value("Gen3DMonitor/AccessToken", "") or ""))
+        self.tokenEdit.setText(str(slicer.app.settings().value("Med3DStudio/AccessToken", slicer.app.settings().value("Gen3DMonitor/AccessToken", "")) or ""))
         self.verifyButton = qt.QPushButton("Verify")
         self.verifyButton.setFixedWidth(78)
         self.verifyButton.connect("clicked()", self.verify_token)
@@ -682,7 +683,7 @@ class MonitorPanel(qt.QWidget):
                 self.login()
 
     def _action_popup(self, title, message, action_text):
-        """Show a centered, consistent Gen3D-style confirmation popup."""
+        """Show a centered, consistent Med3D-style confirmation popup."""
         dialog = qt.QDialog(slicer.util.mainWindow())
         dialog.setWindowTitle(str(title))
         dialog.setModal(True)
@@ -710,7 +711,7 @@ class MonitorPanel(qt.QWidget):
         except Exception:
             pass
         brand_text = qt.QVBoxLayout()
-        brand_title = qt.QLabel("Gen3DMonitor")
+        brand_title = qt.QLabel("Med3D Studio")
         brand_title.setObjectName("PopupBrand")
         brand_subtitle = qt.QLabel("Clinical Team Usage Monitor")
         brand_subtitle.setObjectName("PopupSubtitle")
@@ -752,7 +753,7 @@ class MonitorPanel(qt.QWidget):
             "Start monitoring this scene now. The current correction session will begin at slice 1."
         )
         dialog = qt.QDialog(slicer.util.mainWindow())
-        dialog.setWindowTitle("Gen3DMonitor")
+        dialog.setWindowTitle("Med3D Studio")
         dialog.setModal(True)
         dialog.setMinimumWidth(360)
         dialog.setStyleSheet(
@@ -770,7 +771,7 @@ class MonitorPanel(qt.QWidget):
         icon = qt.QLabel(dialog)
         icon.setPixmap(self.host.monitor_icon.pixmap(38, 38))
         brand.addWidget(icon, 0)
-        brand_title = qt.QLabel("Gen3DMonitor", dialog)
+        brand_title = qt.QLabel("Med3D Studio", dialog)
         brand_title.setObjectName("ChoiceBrand")
         brand.addWidget(brand_title, 1)
         outer.addLayout(brand)
@@ -825,7 +826,7 @@ class MonitorPanel(qt.QWidget):
 
     def _reload_shortcut(self):
         if (self.actionReload.visible and self.actionReload.enabled
-                and slicer.util.selectedModule() == "Gen3DMonitor"):
+                and slicer.util.selectedModule() == self.module_id):
             self.actionReload.click()
 
     def reload_ui(self):
@@ -1054,7 +1055,7 @@ class MonitorPanel(qt.QWidget):
             self._operator_name = ""
             if isinstance(value, dict):
                 self._operator_name = str(value.get("user_name") or "").strip()
-            slicer.app.settings().setValue("Gen3DMonitor/AccessToken", self._token)
+            slicer.app.settings().setValue("Med3DStudio/AccessToken", self._token)
             self._verified = True
             self.tokenEdit.setReadOnly(True)
             self.verifyButton.visible = False
@@ -1073,7 +1074,7 @@ class MonitorPanel(qt.QWidget):
                 self._resume_existing_session = True
                 self.login()
         else:
-            print("[Gen3DMonitor] access-token verification failed: %s" % str(value))
+            print("[Med3D Studio] access-token verification failed: %s" % str(value))
             # A transient timeout/connection failure must not throw a user
             # with a saved token back to the first-time Verify form.  Keep the
             # verified Login screen unless the API explicitly rejects it.
@@ -1555,7 +1556,7 @@ class MonitorPanel(qt.QWidget):
         except Exception as error:
             self._slice_labels = None
             if not getattr(self, "_label_filter_warned", False):
-                print("[Gen3DMonitor] Showing all labels: %s" % error)
+                print("[Med3D Studio] Showing all labels: %s" % error)
                 self._label_filter_warned = True
         count = len(self._slice_labels) if self._slice_labels is not None else "—"
         self.sliceLabelCount.text = "Slice labels: %s" % count
@@ -1796,7 +1797,7 @@ class MonitorPanel(qt.QWidget):
     def _slice_shortcut(self, button, history=False):
         if not button.visible or not button.enabled:
             return
-        if slicer.util.selectedModule() != "Gen3DMonitor":
+        if slicer.util.selectedModule() != self.module_id:
             return
         if button is not self.sliceActionButton and self._slice_lock_active_for_ui() != history:
             return
@@ -1999,7 +2000,7 @@ class MonitorPanel(qt.QWidget):
                 formatter = getattr(self.host, "_friendly_network_error", None)
                 reason = formatter(value) if callable(formatter) else str(value)
                 if reason != self._last_status_failure:
-                    print("[Gen3DMonitor] Internet connectivity check failed: %s" % reason)
+                    print("[Med3D Studio] Internet connectivity check failed: %s" % reason)
                     self._last_status_failure = reason
             else:
                 self._last_status_failure = ""

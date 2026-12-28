@@ -24,7 +24,7 @@ def client():
         raise RuntimeError("MongoDB support is not installed on the server.") from error
     return MongoClient(
         _uri(),
-        appname="Gen3DModel",
+        appname="Med3DPipeline",
         connectTimeoutMS=3000,
         serverSelectionTimeoutMS=3000,
     )

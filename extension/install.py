@@ -24,15 +24,15 @@ def download(path, content_type):
 
 def install(destination=None):
     # Download and validate both assets before changing installed files/settings.
-    bundled = Path(__file__).resolve().parent / "Gen3DModel" if "__file__" in globals() else None
-    module = (bundled / "Gen3DModel.py").read_bytes() if bundled and bundled.is_dir() else download("/module.py", "text/plain")
-    compile(module, "Gen3DModel.py", "exec")
-    icon = (bundled / "Resources/Icons/Gen3DModel.png").read_bytes() if bundled and bundled.is_dir() else download("/icon.png", "image/png")
+    bundled = Path(__file__).resolve().parent / "Med3DPipeline" if "__file__" in globals() else None
+    module = (bundled / "Med3DPipeline.py").read_bytes() if bundled and bundled.is_dir() else download("/module.py", "text/plain")
+    compile(module, "Med3DPipeline.py", "exec")
+    icon = (bundled / "Resources/Icons/Med3DPipeline.png").read_bytes() if bundled and bundled.is_dir() else download("/icon.png", "image/png")
     if not icon.startswith(b"\x89PNG\r\n\x1a\n"):
         raise ValueError("Invalid icon PNG")
-    directory = Path(destination) if destination else Path(qt.QStandardPaths.writableLocation(qt.QStandardPaths.AppDataLocation)) / "Gen3DModel"
+    directory = Path(destination) if destination else Path(qt.QStandardPaths.writableLocation(qt.QStandardPaths.AppDataLocation)) / "Med3DPipeline"
     directory = directory.resolve()
-    for relative, data in [("Gen3DModel.py", module), ("Resources/Icons/Gen3DModel.png", icon)]:
+    for relative, data in [("Med3DPipeline.py", module), ("Resources/Icons/Med3DPipeline.png", icon)]:
         path = directory / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(path.suffix + ".download")
@@ -48,8 +48,8 @@ def install(destination=None):
         paths.append(str(directory))
     settings.setValue("Modules/AdditionalPaths", slicer.app.toSlicerHomeRelativePaths(paths))
     settings.sync()
-    print("Gen3DModel installed at " + str(directory))
-    print("Restart Slicer. If upgrading a manual install, remove its old Gen3DModel module path to avoid duplicates.")
+    print("Med3D Pipeline installed at " + str(directory))
+    print("Remove the previous module path if upgrading, then restart Slicer to open Med3D Pipeline.")
     return directory
 
 

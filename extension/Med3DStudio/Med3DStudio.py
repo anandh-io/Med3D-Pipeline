@@ -18,7 +18,8 @@ import vtk
 from slicer.ScriptedLoadableModule import ScriptedLoadableModule, ScriptedLoadableModuleWidget
 
 BASE_URL = "https://scripts-iitmed.vercel.app"
-NAME = "Gen3DMonitor"
+MODULE_ID = "Med3DStudio"
+NAME = "Med3D Studio"
 
 
 class SliceWheelBlocker(qt.QObject):
@@ -45,14 +46,14 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-class Gen3DMonitor(ScriptedLoadableModule):
+class Med3DStudio(ScriptedLoadableModule):
     def __init__(self, parent):
         super().__init__(parent)
         parent.title = NAME
-        parent.icon = qt.QIcon(str(Path(__file__).resolve().parent / "Resources/Icons/Gen3DMonitor.png"))
+        parent.icon = qt.QIcon(str(Path(__file__).resolve().parent / "Resources/Icons/Med3DStudio.png"))
         parent.categories = ["Segmentation"]
         parent.contributors = ["Anandh S (IIT Madras)"]
-        parent.helpText = "Clinical monitoring shell for Gen3DModel workflows."
+        parent.helpText = "Clinical monitoring shell for Med3D Pipeline workflows."
         slicer.app.connect("startupCompleted()", self.add_toolbar)
         qt.QTimer.singleShot(0, self.add_toolbar)
 
@@ -64,19 +65,19 @@ class Gen3DMonitor(ScriptedLoadableModule):
         toolbar = main_window.moduleSelector()
         if toolbar is None:
             return
-        if any(action.objectName == "Gen3DMonitorOpenAction" for action in toolbar.actions()):
+        if any(action.objectName == "Med3DStudioOpenAction" for action in toolbar.actions()):
             return
         action = qt.QAction(self.parent.icon, NAME, toolbar)
-        action.setObjectName("Gen3DMonitorOpenAction")
+        action.setObjectName("Med3DStudioOpenAction")
         action.setToolTip("Open " + NAME)
-        action.connect("triggered()", lambda: slicer.util.selectModule(NAME))
+        action.connect("triggered()", lambda: slicer.util.selectModule(MODULE_ID))
         actions = list(toolbar.actions())
         toolbar.insertAction(actions[0] if actions else None, action)
         self.toolbar = toolbar
         self.toolbarAction = action
 
 
-class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
+class Med3DStudioWidget(ScriptedLoadableModuleWidget):
     def custom_icon(self, name):
         path = Path(__file__).resolve().parent / "Resources" / "Icons" / ("monitor_%s.svg" % name)
         return qt.QIcon(str(path)) if path.exists() else qt.QIcon()
@@ -139,7 +140,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         self._editor_touch_timer.connect("timeout()", self._commit_editor_touch)
         self._editor_parameter_node = None
         self._active_editor_effect = ""
-        self.monitor_icon = qt.QIcon(str(Path(__file__).resolve().parent / "Resources/Icons/Gen3DMonitor.png"))
+        self.monitor_icon = qt.QIcon(str(Path(__file__).resolve().parent / "Resources/Icons/Med3DStudio.png"))
         self.content = qt.QWidget()
         self.contentLayout = qt.QVBoxLayout(self.content)
         self.contentLayout.setContentsMargins(0, 0, 0, 0)
@@ -156,11 +157,11 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         loading_logo.setAlignment(qt.Qt.AlignCenter)
         loading_logo.setPixmap(self.monitor_icon.pixmap(64, 64))
         loading_layout.addWidget(loading_logo, 0, qt.Qt.AlignCenter)
-        loading_title = qt.QLabel("Gen3DMonitor", self.loading)
+        loading_title = qt.QLabel("Med3D Studio", self.loading)
         loading_title.setAlignment(qt.Qt.AlignCenter)
         loading_title.setStyleSheet("QLabel { color: #16324F; font-size: 18px; font-weight: 600; }")
         loading_layout.addWidget(loading_title, 0, qt.Qt.AlignCenter)
-        self.loadingText = qt.QLabel("Loading Gen3D Monitor…", self.loading)
+        self.loadingText = qt.QLabel("Loading Med3D Studio…", self.loading)
         self.loadingText.setAlignment(qt.Qt.AlignCenter)
         self.loadingText.setStyleSheet("QLabel { color: #64748B; font-size: 12px; }")
         loading_layout.addWidget(self.loadingText, 0, qt.Qt.AlignCenter)
@@ -185,7 +186,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
                 request = Request(BASE_URL + path, data=data, headers=headers)
                 opener = build_opener() if path == "/version" else build_opener(NoRedirect())
                 with opener.open(request, timeout=15) as response:
-                    api_ui_updated = response.headers.get("X-Gen3D-UI-Updated", "") if path == "/monitor/ui" else ""
+                    api_ui_updated = response.headers.get("X-Med3D-UI-Updated", response.headers.get("X-Gen3D-UI-Updated", "")) if path == "/monitor/ui" else ""
                     raw = response.read(4 * 1024 * 1024 + 1)
                     if len(raw) > 4 * 1024 * 1024:
                         raise ValueError("Monitor API response is too large")
@@ -213,7 +214,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         return "Network request failed. Check the Internet connection and try Reload again."
 
     def show_message(self, title, message, error=False):
-        """Show a centered Gen3D-style informational/error popup."""
+        """Show a centered Med3D-style informational/error popup."""
         dialog = qt.QDialog(slicer.util.mainWindow())
         dialog.setWindowTitle(str(title))
         dialog.setModal(True)
@@ -254,7 +255,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         dialog.exec_()
 
     def load_ui(self):
-        self.loadingText.text = "Loading Gen3D Monitor…"
+        self.loadingText.text = "Loading Med3D Studio…"
         self.loading.visible = True
         self.request("/monitor/ui", None, self.install_ui)
 
@@ -268,25 +269,25 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         try:
             self._remove_label_picker()
             importlib.invalidate_caches()
-            slicer.util.reloadScriptedModule("Gen3DMonitor")
+            slicer.util.reloadScriptedModule(MODULE_ID)
             # Selecting after the reload gives Slicer a fresh widget instance;
             # the delayed call avoids re-entering the current Qt callback.
-            qt.QTimer.singleShot(150, lambda: slicer.util.selectModule("Gen3DMonitor"))
+            qt.QTimer.singleShot(150, lambda: slicer.util.selectModule(MODULE_ID))
         except Exception as error:
-            print("[Gen3DMonitor] Reload failed: %s" % error)
+            print("[Med3D Studio] Reload failed: %s" % error)
             if getattr(self, "panel", None) is not None:
                 self.panel.actionReload.text = "Reload"
                 self.panel.actionReload.enabled = True
-            self.loadingText.text = "Could not reload Gen3DMonitor: %s" % self._friendly_network_error(error)
+            self.loadingText.text = "Could not reload Med3D Studio: %s" % self._friendly_network_error(error)
             self.loading.visible = True
 
     def install_ui(self, success, value):
         if not success:
-            print("[Gen3DMonitor] UI request failed: %s" % value)
-            self.loadingText.text = "Unable to load Gen3D Monitor UI: %s" % self._friendly_network_error(value)
+            print("[Med3D Studio] UI request failed: %s" % value)
+            self.loadingText.text = "Unable to load Med3D Studio UI: %s" % self._friendly_network_error(value)
             return
-        namespace = {"__name__": "gen3dmonitor_remote_ui"}
-        exec(compile(value, "<Gen3DMonitor API UI>", "exec"), namespace)
+        namespace = {"__name__": "med3dstudio_remote_ui"}
+        exec(compile(value, "<Med3D Studio API UI>", "exec"), namespace)
         old_panel = getattr(self, "panel", None)
         if old_panel is not None:
             self.contentLayout.removeWidget(old_panel)
@@ -323,13 +324,16 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
 
     def _init_sessions(self):
         # Slicer's Python namespace survives Ctrl+R but not an application restart.
-        self._session_dir = Path(slicer.app.settings().fileName()).parent / "Gen3DMonitorSessions"
+        settings_dir = Path(slicer.app.settings().fileName()).parent
+        # Preserve pending logout records and their locks across an upgrade.
+        old_sessions = settings_dir / "Gen3DMonitorSessions"
+        self._session_dir = old_sessions if old_sessions.is_dir() else settings_dir / "Med3DStudioSessions"
         self._session_sending = set()
-        self._monitor_access_token = str(slicer.app.settings().value("Gen3DMonitor/AccessToken", "") or "")
-        self._session = getattr(slicer, "_gen3d_session", None)
+        self._monitor_access_token = str(slicer.app.settings().value("Med3DStudio/AccessToken", slicer.app.settings().value("Gen3DMonitor/AccessToken", "")) or "")
+        self._session = getattr(slicer, "_med3d_session", None)
         if self._session:
             self._monitor_session_id = self._session["session_id"]
-            self._monitor_access_token = slicer._gen3d_session_token
+            self._monitor_access_token = slicer._med3d_session_token
         self._session_timer = qt.QTimer()
         self._session_timer.setInterval(300000)
         self._session_timer.connect("timeout()", self._session_checkpoint)
@@ -377,9 +381,9 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
                     finally:
                         lock.unlock()
                 except (OSError, ValueError, KeyError) as error:
-                    print("[Gen3DMonitor] Session recovery deferred:", error)
+                    print("[Med3D Studio] Session recovery deferred:", error)
         except Exception as error:
-            print("[Gen3DMonitor] Session checkpoint deferred:", error)
+            print("[Med3D Studio] Session checkpoint deferred:", error)
 
     def monitor_login(self, token, callback):
         self._monitor_access_token = token
@@ -394,9 +398,9 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         if lock is None:
             raise RuntimeError("Could not start a local operator session.")
         self._write_session(event)
-        slicer._gen3d_session_lock = lock
-        slicer._gen3d_session_token = token
-        slicer._gen3d_session = self._session = event
+        slicer._med3d_session_lock = lock
+        slicer._med3d_session_token = token
+        slicer._med3d_session = self._session = event
         self._monitor_session_id = sid
         self._send_session(event, callback)
         return sid
@@ -449,10 +453,10 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         event.update(logout_at=self._session_now(), logout_reason=reason)
         self._write_session(event)
         self._monitor_session_id = ""
-        slicer._gen3d_session = self._session = None
-        slicer._gen3d_session_token = ""
-        slicer._gen3d_session_lock.unlock()
-        slicer._gen3d_session_lock = None
+        slicer._med3d_session = self._session = None
+        slicer._med3d_session_token = ""
+        slicer._med3d_session_lock.unlock()
+        slicer._med3d_session_lock = None
         self._send_session(event, callback, synchronous=reason == "slicer_closed")
 
     def monitor_logout(self, token, session_id, callback=None):
@@ -529,24 +533,32 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         nodes = slicer.mrmlScene.GetNodesByClass("vtkMRMLScriptedModuleNode")
         for index in range(nodes.GetNumberOfItems()):
             node = nodes.GetItemAsObject(index)
-            if node is not None and node.GetAttribute("Gen3DMonitor.Metadata") == "1":
+            if node is not None and (node.GetAttribute("Med3DStudio.Metadata") == "1"
+                                     or node.GetAttribute("Gen3DMonitor.Metadata") == "1"):
                 return node
         if create:
             # Some Slicer Python builds expose neither AddNewNode nor
             # CreateNode on vtkMRMLScene; construct the MRML node directly.
             node = slicer.vtkMRMLScriptedModuleNode()
-            node.SetName("Gen3DMonitor_Metadata")
+            node.SetName("Med3DStudio_Metadata")
             slicer.mrmlScene.AddNode(node)
-            node.SetAttribute("Gen3DMonitor.Metadata", "1")
+            node.SetAttribute("Med3DStudio.Metadata", "1")
             return node
         return None
+
+    @staticmethod
+    def _metadata_key(node):
+        # Continue updating the original key on older scenes, without duplicating logs.
+        if node.GetAttribute("Med3DStudio.Metadata") == "1":
+            return "Med3DStudio.MetadataJson"
+        return "Gen3DMonitor.MetadataJson"
 
     def _metadata(self):
         node = self._metadata_node(False)
         if node is None:
             return {}, None
         try:
-            value = json.loads(str(node.GetAttribute("Gen3DMonitor.MetadataJson") or "{}"))
+            value = json.loads(str(node.GetAttribute(self._metadata_key(node)) or "{}"))
             return value if isinstance(value, dict) else {}, node
         except Exception:
             return {}, node
@@ -566,7 +578,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         metadata["session"]["started_at"] = metadata.get("started_at")
         if node is None:
             node = self._metadata_node(True)
-        node.SetAttribute("Gen3DMonitor.MetadataJson", json.dumps(metadata, separators=(",", ":")))
+        node.SetAttribute(self._metadata_key(node), json.dumps(metadata, separators=(",", ":")))
         return True
 
     def patient_session_started(self):
@@ -591,7 +603,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
             metadata["operators"] = operators
         if name not in operators:
             operators.append(name)
-        node.SetAttribute("Gen3DMonitor.MetadataJson", json.dumps(metadata, separators=(",", ":")))
+        node.SetAttribute(self._metadata_key(node), json.dumps(metadata, separators=(",", ":")))
         return True
 
     def record_monitor_login(self, event):
@@ -607,7 +619,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         session_id = str(event.get("session_id") or "")
         if not any(isinstance(item, dict) and item.get("session_id") == session_id for item in entries):
             entries.append({"session_id": session_id, "operator": event.get("user_name", ""), "login_at": event.get("login_at"), "logout_at": None})
-        node.SetAttribute("Gen3DMonitor.MetadataJson", json.dumps(metadata, separators=(",", ":")))
+        node.SetAttribute(self._metadata_key(node), json.dumps(metadata, separators=(",", ":")))
         return True
 
     def record_monitor_logout(self, event):
@@ -622,7 +634,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
             if isinstance(item, dict) and (not session_id or item.get("session_id") == session_id) and not item.get("logout_at"):
                 item["logout_at"] = event.get("logout_at")
                 break
-        node.SetAttribute("Gen3DMonitor.MetadataJson", json.dumps(metadata, separators=(",", ":")))
+        node.SetAttribute(self._metadata_key(node), json.dumps(metadata, separators=(",", ":")))
         return True
 
     def end_patient_session(self):
@@ -635,7 +647,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         now = self._now_iso()
         metadata["ended_at"] = now
         metadata.setdefault("session", {})["last_ended_at"] = now
-        node.SetAttribute("Gen3DMonitor.MetadataJson", json.dumps(metadata, separators=(",", ":")))
+        node.SetAttribute(self._metadata_key(node), json.dumps(metadata, separators=(",", ":")))
         return True
 
     def touch_editor_updated(self):
@@ -644,7 +656,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         if node is None:
             return False
         metadata["updated_at"] = self._now_iso()
-        node.SetAttribute("Gen3DMonitor.MetadataJson", json.dumps(metadata, separators=(",", ":")))
+        node.SetAttribute(self._metadata_key(node), json.dumps(metadata, separators=(",", ":")))
         return True
 
     def _segmentation_modified(self, caller, event):
@@ -663,7 +675,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         try:
             self._finish_session("slicer_closed")
         except Exception as error:
-            print("[Gen3DMonitor] Session close deferred:", error)
+            print("[Med3D Studio] Session close deferred:", error)
         try:
             if self._slice_lock_active:
                 self.end_slice_correction(None)
@@ -888,7 +900,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
     def _pick_hovered_label(self):
         panel = getattr(self, "panel", None)
         if (not getattr(panel, "_logged_in", False) or not getattr(panel, "_editor_shown", False)
-                or self._editor_parameter_node is None or slicer.util.selectedModule() != NAME):
+                or self._editor_parameter_node is None or slicer.util.selectedModule() != MODULE_ID):
             return
         focus = slicer.app.focusWidget()
         if focus is not None and any(focus.inherits(kind) for kind in
@@ -905,7 +917,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
             y = height - 1 - int(point.y() * height / view.height)
             self._pick_visible_label((x, y))
         except Exception as error:
-            print("[Gen3DMonitor] Hover selection failed: %s" % error)
+            print("[Med3D Studio] Hover selection failed: %s" % error)
 
     def _pick_visible_label(self, position):
         widget = self._slice_view()
@@ -990,9 +1002,9 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         if self._editor_parameter_node is None:
             try:
                 self._editor_parameter_node = slicer.mrmlScene.AddNewNodeByClass(
-                    "vtkMRMLSegmentEditorNode", "Gen3DMonitor Editor"
+                    "vtkMRMLSegmentEditorNode", "Med3D Studio Editor"
                 )
-                self._editor_parameter_node.SetAttribute("Gen3DMonitor.Editor", "true")
+                self._editor_parameter_node.SetAttribute("Med3DStudio.Editor", "true")
             except Exception:
                 self._editor_parameter_node = None
         if self._editor_parameter_node is not None and hasattr(editor_widget, "setMRMLSegmentEditorNode"):
@@ -1176,7 +1188,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         editor.update(values)
         if touch_updated:
             metadata["updated_at"] = self._now_iso()
-        node.SetAttribute("Gen3DMonitor.MetadataJson", json.dumps(metadata, separators=(",", ":")))
+        node.SetAttribute(self._metadata_key(node), json.dumps(metadata, separators=(",", ":")))
 
     def start_slice_correction(self, editor_widget=None):
         if self._slice_lock_active or not self.has_scene():
@@ -1252,7 +1264,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
             record["visits"] = int(record.get("visits", 0)) + 1
             editor["end_slice"] = self._slice_active_index
             editor["current_slice"] = self._slice_active_index
-            node.SetAttribute("Gen3DMonitor.MetadataJson", json.dumps(metadata, separators=(",", ":")))
+            node.SetAttribute(self._metadata_key(node), json.dumps(metadata, separators=(",", ":")))
         widget = self._slice_view()
         if self._slice_widget_disabled is not None:
             try:
@@ -1411,7 +1423,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
         """Assign an identity once. Never derive it from a patient or operator."""
         source = Path(source)
         metadata, node = self._metadata()
-        if node is not None and not metadata and node.GetAttribute("Gen3DMonitor.MetadataJson") not in (None, "", "{}"):
+        if node is not None and not metadata and node.GetAttribute(self._metadata_key(node)) not in (None, "", "{}"):
             raise ValueError("The scene has unreadable monitoring metadata. No file was overwritten.")
         existing = metadata.get("monitoring_id")
         if existing:
@@ -1428,7 +1440,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
             metadata["patient_id"] = source.stem.removesuffix("_monitoring")
         if node is None:
             node = self._metadata_node(True)
-        node.SetAttribute("Gen3DMonitor.MetadataJson", json.dumps(metadata, separators=(",", ":")))
+        node.SetAttribute(self._metadata_key(node), json.dumps(metadata, separators=(",", ":")))
         self._working_scene_path = str(target)
         self._new_monitoring_copy = not resume
 
@@ -1460,7 +1472,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
                 target = self._reserve_monitoring_copy(target)
             try:
                 # Stage next to the target so failed saves leave existing work intact.
-                with tempfile.TemporaryDirectory(dir=str(target.parent), prefix=".gen3d-") as folder:
+                with tempfile.TemporaryDirectory(dir=str(target.parent), prefix=".med3d-") as folder:
                     staged = Path(folder) / target.name
                     if not slicer.util.saveScene(str(staged)) or not staged.is_file():
                         raise RuntimeError("Slicer could not save the monitoring scene.")
@@ -1500,7 +1512,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
                 self.show_message("Import Scene", "Only scene files with the HN_ prefix are allowed.", True)
                 return
             progress = qt.QDialog(slicer.util.mainWindow())
-            progress.setWindowTitle("Gen3DMonitor")
+            progress.setWindowTitle("Med3D Studio")
             progress.setModal(True)
             progress.setMinimumWidth(340)
             progress.setStyleSheet("QDialog { background: #FFFFFF; } QLabel#ImportTitle { color: #16324F; font-size: 16px; font-weight: 600; } QLabel#ImportStatus { color: #64748B; font-size: 12px; }")
@@ -1511,7 +1523,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
             import_logo = qt.QLabel(progress)
             import_logo.setPixmap(self.monitor_icon.pixmap(42, 42))
             import_brand.addWidget(import_logo, 0)
-            import_title = qt.QLabel("Gen3DMonitor", progress)
+            import_title = qt.QLabel("Med3D Studio", progress)
             import_title.setObjectName("ImportTitle")
             import_brand.addWidget(import_title, 1)
             progress_layout.addLayout(import_brand)
@@ -1595,7 +1607,7 @@ class Gen3DMonitorWidget(ScriptedLoadableModuleWidget):
             callback(success, value if not success or not isinstance(value, str) else self._decode(value))
         except Exception as error:
             if hasattr(self, "loading"):
-                self.loadingText.text = "Gen3D Monitor error: %s" % error
+                self.loadingText.text = "Med3D Studio error: %s" % error
 
     @staticmethod
     def _decode(value):

@@ -1,12 +1,12 @@
-# Gen3DMonitor
+# Med3D Studio
 
-Gen3DMonitor is the separate clinical workflow monitor for reviewing and
+Med3D Studio is the separate clinical workflow monitor for reviewing and
 correcting an existing `HN_` monitoring scene. It is not the segmentation
-generation pipeline and does not replace Gen3DModel.
+generation pipeline and does not replace Med3D Pipeline.
 
 ## Architecture
 
-- `Gen3DMonitor.py` creates the Slicer module, connects to Slicer/MRML,
+- `Med3DStudio.py` creates the Slicer module, connects to Slicer/MRML,
   manages the active scene, binds Segment Editor, and keeps local timing state.
 - `GET /monitor/ui` supplies the current monitor panel source.
 - `/monitor/module.py`, `/monitor/install.py`, `/monitor/icon.png`, and the
@@ -19,7 +19,7 @@ replace the saved MRML scene.
 
 ## Workflow
 
-1. Open Gen3DMonitor in Slicer.
+1. Open Med3D Studio in Slicer.
 2. Verify the team access token and log in.
 3. Import an `.mrb` scene whose filename starts with `HN_`.
 4. Use Scene and Controls to save, reload, import, or remove the scene.
@@ -57,7 +57,7 @@ clears the selected label.
 ## MRML metadata and persistence
 
 The host creates a `vtkMRMLScriptedModuleNode` named
-`Gen3DMonitor_Metadata`. Its `Gen3DMonitor.MetadataJson` attribute stores the
+`Med3DStudio_Metadata`. Its `Med3DStudio.MetadataJson` attribute stores the
 monitor record inside the scene, including:
 
 - scene/patient identity and operator names;
@@ -87,7 +87,7 @@ attempt during save/close/exit where possible.
 
 ## Installation
 
-Extract the monitor ZIP and add the folder containing `Gen3DMonitor.py` to
+Extract the monitor ZIP and add the folder containing `Med3DStudio.py` to
 Slicer's Additional Module Paths. The package includes the PNG logo and all
 custom SVG toolbar icons. Remove older duplicate module paths before restarting
 Slicer.
@@ -100,7 +100,7 @@ Verify the loaded copy in Slicer's Python console:
 
 ```python
 import slicer
-print(slicer.util.modulePath("Gen3DMonitor"))
+print(slicer.util.modulePath("Med3DStudio"))
 ```
 
 ## Security and troubleshooting
@@ -110,7 +110,7 @@ stored in this folder. Patient scenes remain local unless authenticated monitor
 metadata synchronization is enabled.
 
 - **Icons missing:** reinstall the latest ZIP and remove duplicate module paths.
-- **Old UI appears:** check `slicer.util.modulePath("Gen3DMonitor")`.
+- **Old UI appears:** check `slicer.util.modulePath("Med3DStudio")`.
 - **Paint cursor but no edits:** reload the module, start a slice, and verify a
   SolidBody label and CT are bound to Segment Editor.
 - **Scrolling locked unexpectedly:** reload the module to clear stale correction

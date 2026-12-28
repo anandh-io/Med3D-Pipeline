@@ -1,4 +1,4 @@
-"""Install Gen3DMonitor from the API into Slicer's additional module paths."""
+"""Install Med3D Studio from the API into Slicer's additional module paths."""
 from pathlib import Path
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 import qt
@@ -15,24 +15,24 @@ class NoRedirect(HTTPRedirectHandler):
 def _download(path, content_type):
     with build_opener(NoRedirect()).open(BASE_URL + path, timeout=30) as response:
         if response.headers.get_content_type() != content_type:
-            raise ValueError("Unexpected Gen3DMonitor installer response type")
+            raise ValueError("Unexpected Med3D Studio installer response type")
         data = response.read(8 * 1024 * 1024 + 1)
         if not data or len(data) > 8 * 1024 * 1024:
-            raise ValueError("Invalid Gen3DMonitor installer response")
+            raise ValueError("Invalid Med3D Studio installer response")
         return data
 
 
 def install(destination=None):
     module = _download("/monitor/module.py", "text/plain")
-    compile(module, "Gen3DMonitor.py", "exec")
+    compile(module, "Med3DStudio.py", "exec")
     icon = _download("/monitor/icon.png", "image/png")
     if not icon.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("Invalid Gen3DMonitor icon")
+        raise ValueError("Invalid Med3D Studio icon")
     svg_names = ("logout", "reload", "save", "remove", "play", "stop", "mouse", "paint", "erase", "undo", "redo")
     svg_icons = [("Resources/Icons/monitor_%s.svg" % name, _download("/monitor/icon/monitor_%s.svg" % name, "image/svg+xml")) for name in svg_names]
-    directory = Path(destination) if destination else Path(qt.QStandardPaths.writableLocation(qt.QStandardPaths.AppDataLocation)) / "Gen3DMonitor"
+    directory = Path(destination) if destination else Path(qt.QStandardPaths.writableLocation(qt.QStandardPaths.AppDataLocation)) / "Med3DStudio"
     directory = directory.resolve()
-    assets = [("Gen3DMonitor.py", module), ("Resources/Icons/Gen3DMonitor.png", icon)] + svg_icons
+    assets = [("Med3DStudio.py", module), ("Resources/Icons/Med3DStudio.png", icon)] + svg_icons
     for relative, data in assets:
         path = directory / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -48,8 +48,8 @@ def install(destination=None):
         paths.append(str(directory))
     settings.setValue("Modules/AdditionalPaths", slicer.app.toSlicerHomeRelativePaths(paths))
     settings.sync()
-    print("Gen3DMonitor installed at " + str(directory))
-    print("Restart Slicer or reload modules to open Gen3DMonitor.")
+    print("Med3D Studio installed at " + str(directory))
+    print("Remove the previous module path if upgrading, then restart Slicer to open Med3D Studio.")
     return directory
 
 

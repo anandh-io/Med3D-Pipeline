@@ -45,7 +45,7 @@ function App() {
     catch (e) { setError(e.message); }
   }
   return <main>
-    <header><div><h1>Gen3D Monitor</h1></div>
+    <header><div><h1>Med3D Studio</h1></div>
       {admin && <div className="account"><span>{admin.name}</span><button onClick={logout}>Sign out</button></div>}</header>
     {error && <p className="error" role="alert">{error}</p>}
     {admin === undefined ? <p role="status">Checking session…</p> : !admin ?

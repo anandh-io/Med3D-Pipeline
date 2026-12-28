@@ -23,7 +23,7 @@ def check_resume():
     tumor[10:22, 10:22, 10:22] = True
     outside = np.zeros_like(shell)
     outside[0:2, :, :] = True
-    # Simulate a bed touching the boundary before the shell grows outward.
+    # Simulate a bed touching the boundary at the inner skin.
     # Stop at Body so the full partition cannot mask a missing checkpoint fix.
     with patch.object(p, "get_pipeline_ct", return_value=ct), \
             patch.object(p, "validate_original_ct", return_value=data), \
@@ -48,6 +48,10 @@ def check_resume():
 
     np.testing.assert_array_equal(read("Body"), shell)
     np.testing.assert_array_equal(read("Support"), outside)
+    assert node.GetAttribute("SolidBody.SkinDirection") == "inward"
+    core = p.unpack_body_envelope(node.GetAttribute("SolidBody.SolidEnvelope"), data.shape)
+    np.testing.assert_array_equal(core | shell, interior)
+    assert not (core & shell).any()
 
     # Recreate a legacy checkpoint that still contains skin and internal voxels.
     put("Support", outside | shell | tumor)

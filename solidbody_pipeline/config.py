@@ -12,27 +12,27 @@ POSTERIOR_CUT_DEPTH_MM = 145.0  # Existing value retained; increase to cut farth
 OPENING_MM = 3.0                # Morphology-kernel diameter.
 CLOSING_MM = 5.0                # Morphology-kernel diameter.
 GAUSSIAN_SIGMA_MM = 3.0         # Gaussian standard deviation.
-HOLLOW_THICKNESS_MM = 3.0       # Auto-v2 outward shell thickness in millimeters.
+HOLLOW_THICKNESS_MM = 3.0       # Retained for legacy settings only. Skin uses voxel layers.
 AUTO_V2_JOINT_SMOOTHING = 0.50
 AUTO_V2_DISPLAY_SMOOTHING = 0.60
-SKIN_LAYER_VOXELS = 1          # Fixed outer skin thickness in voxel layers (not millimeters).
+SKIN_LAYER_VOXELS = 1          # Layers reserved inside the outer contour.
 SKIN_OPENING_CLOSE_RADIUS_MM = 10.0  # Seal mouth/nasal openings before extracting the external skin.
 BONE_TOTALSEG_DEVICE = "gpu"    # Change to "cpu" if GPU processing is unavailable.
 BONE_TOOL = "skeleton"           # "skeleton" = MOOSE; "core" = TotalSegmentator fallback.
 BONE_SMOOTHING_KERNEL_MM = 0.0  # Preserve Bone labels as produced by TotalSegmentator.
 BONE_POSTERIOR_CUT_RAS_Y_MM = None  # Leave None to retain all segmented bone.
-AIR_PADDING_MM = 2.5            # About one voxel of clearance at 2.5-mm CT spacing.
+AIR_PADDING_MM = 0.0            # Optional extra clearance inside the reserved skin.
 AIR_LENGTH_FROM_TOP_MM = 255.0  # Air spans from the superior end down this far (adjust to neck end).
 AIR_MAX_HU = -150.0             # Includes partial-volume air at cavity boundaries.
-AIR_OPENING_CLOSE_MM = 15.0     # Closes nasal/oral openings before filling air cavities.
+AIR_OPENING_CLOSE_MM = 0.0      # Optional closing for the extra clearance mask.
 AIR_MIN_ISLAND_VOXELS = 1000     # Remove connected Air islands smaller than this count.
 # Common cleanup threshold applied to non-exempt classes during final
 # voxel ownership. Zero disables common island cleanup.
 MIN_ISLAND_VOXELS = 1000
-AIR_LATERAL_MARGIN_MM = 5.0    # Clearance from the outer body along patient left/right.
+AIR_LATERAL_MARGIN_MM = 0.0    # Optional lateral trimming, off with inward skin.
 # Maximum lateral distance from the segmented central airway for CT-derived Air.
 AIR_MAX_LATERAL_DISTANCE_MM = 40.0
-AIR_PROFILE_VERSION = "internal-cavity-v11-split-trachea"
+AIR_PROFILE_VERSION = "internal-cavity-v12-inner-skin"
 TS_QUALITY = "normal"
 TS_CPU_ONLY = False
 TS_GROUP_NAMES = ["Brain", "SpinalCord", "Thyroid", "Oesophagus", "Trachea"]

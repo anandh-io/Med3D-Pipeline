@@ -30,7 +30,6 @@ from .config import (
     AIR_PROFILE_VERSION,
     BODY_NAME,
     CLOSING_MM,
-    HOLLOW_THICKNESS_MM,
     AUTO_V2_JOINT_SMOOTHING,
     AUTO_V2_DISPLAY_SMOOTHING,
     BONE_TOOL,
@@ -242,8 +241,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
         and node.GetAttribute("SolidBody.SkinCloseRadiusMm") == str(SKIN_OPENING_CLOSE_RADIUS_MM)
         and node.GetAttribute("SolidBody.OuterBodyMode") == outer_body_mode
         and (outer_body != 2 or (
-            node.GetAttribute("SolidBody.SkinThicknessMm") == str(SKIN_LAYER_VOXELS)
-            and node.GetAttribute("SolidBody.AutoV2JointSmoothing") == str(AUTO_V2_JOINT_SMOOTHING)
+            node.GetAttribute("SolidBody.AutoV2JointSmoothing") == str(AUTO_V2_JOINT_SMOOTHING)
             and node.GetAttribute("SolidBody.AutoV2DisplaySmoothing") == str(AUTO_V2_DISPLAY_SMOOTHING)
         ))
         and (node.GetAttribute("SolidBody.PipelineSpeed") or "normal") == speed
@@ -536,8 +534,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             )
             if not np.array_equal(existing_body, final_body):
                 raise RuntimeError("Protected Body differs from the saved shell. Resolve the shell edit explicitly before continuing.")
-            # An outward shell cannot reliably reconstruct its interior when
-            # clipped by image edges. Restore the exact pre-shell envelope.
+            # Restore both masks exactly, including older outward-shell scenes.
             if segmentation.GetAttribute("SolidBody.EnvelopeShape") != repr(tuple(ct.shape)):
                 raise RuntimeError("The saved body envelope does not match the CT dimensions.")
             solid_body_mask = unpack_body_envelope(
@@ -677,34 +674,27 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             segmentation.SetAttribute("SolidBody.MouthCavityCarveVersion", "v2")
             segmentation.SetAttribute("SolidBody.MouthCavityCarveVoxels", "0")
 
-            updateProgress("Creating the %d-voxel external skin layer..." % SKIN_LAYER_VOXELS)
+            updateProgress("Reserving %d voxel layer(s) inside the body contour..." % SKIN_LAYER_VOXELS)
+            skin_shell = create_fixed_voxel_skin_shell(solid_body_mask, SKIN_LAYER_VOXELS)
+            # From here on every downstream stage receives only the remaining
+            # interior. Together the two disjoint masks equal the original body.
+            solid_body_mask &= ~skin_shell
+            if not skin_shell.any() or not solid_body_mask.any():
+                raise RuntimeError("The Body contour has no usable skin or interior. Check the body mask and skin layer count.")
             segmentation.SetAttribute("SolidBody.EnvelopeShape", repr(tuple(ct.shape)))
             segmentation.SetAttribute("SolidBody.SolidEnvelope", pack_body_envelope(solid_body_mask))
-            segmentation.SetAttribute("SolidBody.SkinDirection", "outward")
+            segmentation.SetAttribute("SolidBody.SkinDirection", "inward")
             segmentation.SetAttribute("SolidBody.SkinMode", "voxels")
             segmentation.SetAttribute("SolidBody.SkinLayerVoxels", str(SKIN_LAYER_VOXELS))
+            segmentation.SetAttribute("SolidBody.SkinThicknessMm", None)
             segmentation.SetAttribute("SolidBody.SkinCloseRadiusMm", str(SKIN_OPENING_CLOSE_RADIUS_MM))
             if outer_body == 2:
-                # A single true external voxel layer avoids internal cavity
-                # surfaces and keeps the shell geometrically predictable.
-                skin_shell = create_fixed_voxel_skin_shell(
-                    solid_body_mask, SKIN_LAYER_VOXELS,
-                )
-                segmentation.SetAttribute("SolidBody.SkinMode", "voxels")
-                segmentation.SetAttribute("SolidBody.SkinThicknessMm", str(SKIN_LAYER_VOXELS))
                 segmentation.SetAttribute("SolidBody.AutoV2JointSmoothing", str(AUTO_V2_JOINT_SMOOTHING))
                 segmentation.SetAttribute("SolidBody.AutoV2DisplaySmoothing", str(AUTO_V2_DISPLAY_SMOOTHING))
                 segmentation.GetSegmentation().SetConversionParameter(
                     "Smoothing factor", str(AUTO_V2_DISPLAY_SMOOTHING)
                 )
-            else:
-                skin_shell = create_fixed_voxel_skin_shell(
-                    solid_body_mask, SKIN_LAYER_VOXELS,
-                )
             segmentation.SetAttribute("SolidBody.SkinEnvelope", pack_body_envelope(skin_shell))
-            if any(np.any(solid_body_mask.take(index, axis=axis))
-                   for axis in range(3) for index in (0, -1)):
-                print("The body reaches the CT boundary; outward skin is clipped to the available image field of view.")
             slicer.util.updateSegmentBinaryLabelmapFromArray(
                 skin_shell.astype(np.uint8), segmentation, body_id, volume
             )
@@ -724,7 +714,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 "SolidBody.PosteriorCutPlaneRAS_Y", str(cut_plane_ras_y)
             )
 
-        # Support was derived before smoothing and outward skin growth. Repair
+        # Support was derived before smoothing and skin extraction. Repair
         # old checkpoints too, before a costly inference run can start.
         if not without_body:
             def read_support():
@@ -783,19 +773,20 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             "Outer Body source: %s."
             % ({0: "Auto-v1", 1: "Model-v1 (TotalSegmentator)", 2: "Auto-v2"}[outer_body])
         )
-        print("Body was not selected: generating only GTV/Bone on the CT grid." if without_body else "Body envelope and external shell are available.")
+        print("Body was not selected: generating only GTV/Bone on the CT grid." if without_body else "Body interior and skin are available.")
         print("CT: " + volume.GetName())
         if outer_body in (0, 2):
             print("POSTERIOR_CUT_DEPTH_MM = %.1f mm; RAS Y cut plane = %.2f mm" % (POSTERIOR_CUT_DEPTH_MM, cut_plane_ras_y))
         if outer_body == 2:
-            print("Auto-v2: Opening %.1f mm; Joint smoothing %.2f; no Closing/Gaussian; external shell %d voxel; display smoothing %.2f" %
+            print("Auto-v2: Opening %.1f mm; Joint smoothing %.2f; no Closing/Gaussian; skin %d voxel layer(s); display smoothing %.2f" %
                   (OPENING_MM, AUTO_V2_JOINT_SMOOTHING, SKIN_LAYER_VOXELS, AUTO_V2_DISPLAY_SMOOTHING))
         else:
-            print("Opening %.1f mm; Closing %.1f mm; Gaussian sigma %.1f mm; outer skin %d voxel layer(s)" %
+            print("Opening %.1f mm; Closing %.1f mm; Gaussian sigma %.1f mm; skin %d voxel layer(s)" %
                   (OPENING_MM, CLOSING_MM, GAUSSIAN_SIGMA_MM, SKIN_LAYER_VOXELS))
         print("Final Body volume: %.1f mL" % (final_body.sum() * voxel_ml))
         print("Support reference volume: %.1f mL" % (removed_mask.sum() * voxel_ml))
-        print("Green = outward Body skin; Auto-v2 uses millimeters, legacy methods use voxel layers.")
+        if not without_body:
+            print("Body skin direction: %s." % (segmentation.GetAttribute("SolidBody.SkinDirection") or "legacy"))
         if outer_body in (0, 2):
             print("Existing HU_MIN and POSTERIOR_CUT_DEPTH_MM were preserved; new step sizes are adjustable at the top.")
         print("No Segment Editor effect is selected.")
@@ -1045,16 +1036,17 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                     padding_mm=AIR_PADDING_MM,
                     opening_close_mm=AIR_OPENING_CLOSE_MM,
                     length_from_top_mm=AIR_LENGTH_FROM_TOP_MM,
+                    skin_mask=final_body,
                 )
-                air_mask &= solid_body_mask
 
-                air_mask = trim_lateral_air(
-                    air_mask, solid_body_mask, ijk_to_ras, AIR_LATERAL_MARGIN_MM,
-                    seed_mask=trachea_air_mask,
-                    max_seed_distance_mm=AIR_MAX_LATERAL_DISTANCE_MM,
-                )
-                # Preserve the existing height and lateral limits. Only voxels inside
-                # the retained airway may be assigned to the predicted trachea.
+                if AIR_LATERAL_MARGIN_MM > 0:
+                    air_mask = trim_lateral_air(
+                        air_mask, solid_body_mask, ijk_to_ras, AIR_LATERAL_MARGIN_MM,
+                        seed_mask=trachea_air_mask,
+                        max_seed_distance_mm=AIR_MAX_LATERAL_DISTANCE_MM,
+                    )
+                    # Optional lateral hole filling must not reclaim occupied labels.
+                    air_mask &= ~occupied_before_air
                 trachea = air_mask & trachea_air_mask
                 for name in (TRACHEA_LABEL_NAME, AIR_LABEL_NAME):
                     previous = segmentation_object.GetSegmentIdBySegmentName(name)

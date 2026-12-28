@@ -32,28 +32,28 @@ _DEFINITIONS = {
     "tasks": ("array", "input", "Selected output stages. Execution order is Body, optional GTV, Bone/specialist classes, tissues and Air + Trachea.", {"items": {"type": "string", "enum": ["body", "gtv", "bone", "tissues", "air"]}, "minItems": 1, "uniqueItems": True}),
     "target": ("string", "input", "Original/2.5 retains native CT; 1/0.5 selects an existing validated interpolated CT.", {"enum": ["original", "2.5", "1", "0.5"]}),
     "speed": ("string", "inference", "Total inference quality; specialist tasks stay normal.", {"enum": ["normal", "fast", "fastest"]}),
-    "outer_body": ("integer", "body", "0: Auto-v1 (legacy manual); 2: Auto-v2 (joint smoothing, outward mm shell); 1: Model-v1 (TotalSegmentator).", {"enum": [0, 2, 1]}),
+    "outer_body": ("integer", "body", "0: Auto-v1 (legacy manual); 2: Auto-v2 (joint smoothing, inward voxel skin); 1: Model-v1 (TotalSegmentator).", {"enum": [0, 2, 1]}),
     "higher_order_resampling": ("boolean", "inference", "Higher-order TotalSegmentator reconstruction; does not change CT interpolation.", {}),
     "HU_MIN": ("integer", "body", "Manual body uses CT values greater than this HU threshold.", {}),
     "POSTERIOR_CUT_DEPTH_MM": ("number", "body", "Posterior cut depth from candidate minimum RAS Y, in mm.", {}),
     "AUTO_V2_JOINT_SMOOTHING": ("number", "body", "Auto-v2 Joint smoothing factor.", {"minimum": 0, "maximum": 1}),
     "AUTO_V2_DISPLAY_SMOOTHING": ("number", "skin", "Auto-v2 closed-surface display smoothing factor; does not alter the binary shell.", {"minimum": 0, "maximum": 1}),
-    "HOLLOW_THICKNESS_MM": ("number", "skin", "Auto-v2 outward shell thickness in mm.", {"exclusiveMinimum": 0}),
+    "HOLLOW_THICKNESS_MM": ("number", "skin", "Legacy setting retained for compatibility. Use SKIN_LAYER_VOXELS.", {"exclusiveMinimum": 0}),
     "OPENING_MM": ("number", "body", "Body opening kernel diameter in mm; Slicer effect validates applicability.", {}),
     "CLOSING_MM": ("number", "body", "Body closing kernel diameter in mm; Slicer effect validates applicability.", {}),
     "GAUSSIAN_SIGMA_MM": ("number", "body", "Body Gaussian standard deviation in mm.", {}),
-    "SKIN_LAYER_VOXELS": ("integer", "skin", "Outward skin thickness in voxel layers.", {"minimum": 1}),
+    "SKIN_LAYER_VOXELS": ("integer", "skin", "Number of voxel layers reserved inside the body contour.", {"minimum": 1}),
     "SKIN_OPENING_CLOSE_RADIUS_MM": ("number", "skin", "External-envelope opening closure radius in mm.", {"minimum": 0}),
     "BONE_TOTALSEG_DEVICE": ("string", "bone", "Specialist inference device. API restricts choices to supported CPU/GPU branches.", {"enum": ["gpu", "cpu"]}),
     "BONE_TOOL": ("string", "bone", "Bone source: Skeleton library (MOOSE) or Core library (TotalSegmentator fallback).", {"enum": ["skeleton", "core"]}),
     "BONE_SMOOTHING_KERNEL_MM": ("number", "bone", "Retained for compatibility with saved settings. Bone smoothing is disabled.", {"deprecated": True}),
     "BONE_POSTERIOR_CUT_RAS_Y_MM": (["number", "null"], "bone", "Retained for compatibility with saved settings. Bone clipping is disabled.", {"deprecated": True}),
-    "AIR_LATERAL_MARGIN_MM": ("number", "air", "Left/right clearance from the outer body in mm. Zero disables it.", {"minimum": 0}),
+    "AIR_LATERAL_MARGIN_MM": ("number", "air", "Extra lateral clearance in mm. Zero disables lateral trimming and the corridor.", {"minimum": 0}),
     "AIR_MAX_LATERAL_DISTANCE_MM": ("number", "air", "Half-width of the central left/right Air corridor around the trachea, in mm.", {"minimum": 1}),
-    "AIR_PADDING_MM": ("number", "air", "Body-boundary clearance in mm; runtime clamps negative values to zero.", {}),
+    "AIR_PADDING_MM": ("number", "air", "Extra clearance inside the skin in mm. Zero disables padding and Air closing.", {}),
     "AIR_LENGTH_FROM_TOP_MM": ("number", "air", "Inferior air extent measured from superior body in mm.", {}),
     "AIR_MAX_HU": ("number", "air", "Maximum HU for air candidates.", {}),
-    "AIR_OPENING_CLOSE_MM": ("number", "air", "Air opening closure radius in mm; negatives clamp to zero.", {}),
+    "AIR_OPENING_CLOSE_MM": ("number", "air", "Optional closing radius in mm when extra Air padding is enabled.", {}),
     "AIR_MIN_ISLAND_VOXELS": ("integer", "air", "Filter small connected regions in the combined airway while keeping each nonempty class. Zero disables the airway-specific filter.", {"minimum": 0}),
     "MIN_ISLAND_VOXELS": ("integer", "ownership", "Minimum island size for non-exempt segments. The last component is protected. Glands, named vessels, optic nerves and oesophagus are exempt. Zero disables this filter.", {"minimum": 0}),
     "TS_CPU_ONLY": ("boolean", "inference", "CPU-only flag for total inference; does not control specialists or AI body.", {}),
@@ -68,7 +68,7 @@ for _order, (_name, (_type, _group, _description, _rules)) in enumerate(_DEFINIT
         _field["x-ui"]["enabledWhen"] = {"path": "/outer_body", "operator": "in", "value": [0, 2]}
     if _name in ("AUTO_V2_JOINT_SMOOTHING", "AUTO_V2_DISPLAY_SMOOTHING", "HOLLOW_THICKNESS_MM"):
         _field["x-ui"]["enabledWhen"] = {"path": "/outer_body", "operator": "eq", "value": 2}
-    if _name in ("CLOSING_MM", "GAUSSIAN_SIGMA_MM", "SKIN_LAYER_VOXELS", "SKIN_OPENING_CLOSE_RADIUS_MM"):
+    if _name in ("CLOSING_MM", "GAUSSIAN_SIGMA_MM", "SKIN_OPENING_CLOSE_RADIUS_MM"):
         _field["x-ui"]["enabledWhen"] = {"path": "/outer_body", "operator": "in", "value": [0, 1]}
     _REGISTRY[_name] = _field
 

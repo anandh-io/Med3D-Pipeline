@@ -84,47 +84,55 @@ def create_air_mask(
     padding_mm,
     opening_close_mm,
     length_from_top_mm,
+    skin_mask=None,
 ):
     """Build the CT-derived Air cavity and combine it with the trachea label."""
     radius_mm = max(0.0, float(padding_mm))
-    spacing_kji = (spacing_xyz[2], spacing_xyz[1], spacing_xyz[0])
-    extent = tuple(
-        int(np.ceil(radius_mm / axis_spacing)) for axis_spacing in spacing_kji
-    )
-    kk, jj, ii = np.ogrid[
-        -extent[0]:extent[0] + 1,
-        -extent[1]:extent[1] + 1,
-        -extent[2]:extent[2] + 1,
-    ]
-    air_kernel = (
-        (kk * spacing_kji[0]) ** 2
-        + (jj * spacing_kji[1]) ** 2
-        + (ii * spacing_kji[2]) ** 2
-        <= radius_mm ** 2
-    )
+    # The caller already reserved skin. By default do no second erosion
+    # or per-slice closing, so a cavity can abut the inner skin surface.
+    safe_body_interior = solid_body_mask
+    if radius_mm > 0:
+        spacing_kji = (spacing_xyz[2], spacing_xyz[1], spacing_xyz[0])
+        extent = tuple(
+            int(np.ceil(radius_mm / axis_spacing)) for axis_spacing in spacing_kji
+        )
+        kk, jj, ii = np.ogrid[
+            -extent[0]:extent[0] + 1,
+            -extent[1]:extent[1] + 1,
+            -extent[2]:extent[2] + 1,
+        ]
+        air_kernel = (
+            (kk * spacing_kji[0]) ** 2
+            + (jj * spacing_kji[1]) ** 2
+            + (ii * spacing_kji[2]) ** 2
+            <= radius_mm ** 2
+        )
 
-    close_radius = max(0.0, float(opening_close_mm))
-    extent_j = int(np.ceil(close_radius / spacing_xyz[1]))
-    extent_i = int(np.ceil(close_radius / spacing_xyz[0]))
-    close_j, close_i = np.ogrid[
-        -extent_j:extent_j + 1,
-        -extent_i:extent_i + 1,
-    ]
-    closing_kernel = (
-        (close_j * spacing_xyz[1]) ** 2
-        + (close_i * spacing_xyz[0]) ** 2
-        <= close_radius ** 2
-    )
-    air_envelope = _fill_holes_per_slice(solid_body_mask, closing_kernel)
-    safe_body_interior = ndi.binary_erosion(air_envelope, structure=air_kernel)
-    low_hu_air = ct.astype(np.float32, copy=False) <= max_hu
-    air_mask = safe_body_interior & ~occupied_mask & low_hu_air
+        close_radius = max(0.0, float(opening_close_mm))
+        extent_j = int(np.ceil(close_radius / spacing_xyz[1]))
+        extent_i = int(np.ceil(close_radius / spacing_xyz[0]))
+        close_j, close_i = np.ogrid[
+            -extent_j:extent_j + 1,
+            -extent_i:extent_i + 1,
+        ]
+        closing_kernel = (
+            (close_j * spacing_xyz[1]) ** 2
+            + (close_i * spacing_xyz[0]) ** 2
+            <= close_radius ** 2
+        )
+        air_envelope = _fill_holes_per_slice(solid_body_mask, closing_kernel)
+        safe_body_interior = ndi.binary_erosion(air_envelope, structure=air_kernel)
+    air_mask = (ct <= max_hu) & safe_body_interior
 
     i_grid = np.arange(ct.shape[2], dtype=np.float32)[None, :]
     j_grid = np.arange(ct.shape[1], dtype=np.float32)[:, None]
     body_superior_z = -np.inf
     for slice_index in range(solid_body_mask.shape[0]):
-        body_j, body_i = np.nonzero(solid_body_mask[slice_index])
+        # Preserve the physical height cutoff relative to the top of the head.
+        plane = solid_body_mask[slice_index]
+        if skin_mask is not None:
+            plane = plane | skin_mask[slice_index]
+        body_j, body_i = np.nonzero(plane)
         if body_i.size:
             body_z = (
                 ijk_to_ras.GetElement(2, 0) * body_i
@@ -148,6 +156,8 @@ def create_air_mask(
     # TotalSegmentator trachea independently so it continues below the cutoff.
     # Lateral corridor trimming and final island cleanup remove side pockets.
     air_mask |= trachea_air_mask
+    air_mask &= solid_body_mask
+    air_mask &= ~occupied_mask
     _, island_count = ndi.label(air_mask, structure=ndi.generate_binary_structure(3, 1))
     return air_mask, island_count
 

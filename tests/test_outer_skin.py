@@ -1,4 +1,4 @@
-"""Check outward shell geometry in mm and exact envelope restoration."""
+"""Check inward skin, the legacy millimeter utility and envelope restoration."""
 
 import unittest
 
@@ -54,18 +54,50 @@ class OuterSkinTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.body.create_outer_skin_shell(mask, spacing, thickness)
 
-    def test_fixed_voxel_layer_is_exactly_one_external_ring(self):
+    def test_fixed_voxel_layer_is_exactly_one_inner_ring(self):
         mask = self.np.zeros((15, 15, 15), dtype=bool)
         mask[5:10, 5:10, 5:10] = True
-        shell = self.body.create_fixed_voxel_skin_shell(mask, 1)
-        for point in ((4, 7, 7), (7, 4, 7), (7, 7, 4), (4, 4, 4)):
-            self.assertTrue(shell[point])
-        for point in ((3, 7, 7), (7, 3, 7), (7, 7, 3), (7, 7, 7)):
-            self.assertFalse(shell[point])
-        self.assertFalse((shell & mask).any())
-        two_layers = self.body.create_fixed_voxel_skin_shell(mask, 2)
-        self.assertTrue(two_layers[3, 7, 7])
-        self.assertFalse(two_layers[2, 7, 7])
+        original = mask.copy()
+        for layers in (1, 2):
+            shell = self.body.create_fixed_voxel_skin_shell(mask, layers)
+            expected = mask.copy()
+            expected[5+layers:10-layers, 5+layers:10-layers, 5+layers:10-layers] = False
+            self.np.testing.assert_array_equal(shell, expected)
+            self.np.testing.assert_array_equal(mask, original)
+
+    def test_cropped_scan_does_not_turn_the_entire_end_slice_into_skin(self):
+        mask = self.np.zeros((8, 9, 9), dtype=bool)
+        mask[:, 1:8, 1:8] = True
+        skin = self.body.create_fixed_voxel_skin_shell(mask)
+        self.assertFalse(skin[:, 4, 4].any())
+        self.assertTrue(skin[:, 1, 4].all())
+
+    def test_air_reaches_inner_edge_but_cannot_claim_skin_or_background(self):
+        from solidbody_pipeline.air_fat import create_air_mask
+        from solidbody_pipeline import config
+        from unittest.mock import Mock, patch
+        mask = self.np.zeros((9, 13, 13), dtype=bool)
+        mask[1:7, 1:12, 1:12] = True
+        mask[7, 6, 6] = True  # One-voxel tip.
+        skin = self.body.create_fixed_voxel_skin_shell(mask)
+        self.assertTrue(skin[7, 6, 6])
+        interior = mask & ~skin
+        ct = self.np.full(mask.shape, -1000, dtype=self.np.int16)
+        ct[4, 6, 6] = 80
+        occupied = self.np.zeros_like(mask)
+        occupied[4, 6, 7] = True
+        trachea = self.np.zeros_like(mask)
+        trachea[4, 6, 0:8] = True
+        transform = Mock()
+        transform.GetElement.side_effect = lambda i, j: 2.5 if i == j else 0
+        with patch("solidbody_pipeline.air_fat.ndi.binary_erosion", side_effect=AssertionError):
+            air, _ = create_air_mask(ct, interior, occupied, trachea, transform,
+                (1, 1, 2.5), config.AIR_MAX_HU, config.AIR_PADDING_MM,
+                config.AIR_OPENING_CLOSE_MM, config.AIR_LENGTH_FROM_TOP_MM, skin_mask=skin)
+        self.np.testing.assert_array_equal(air, interior & ~occupied)
+        self.assertTrue(air[4, 6, 2])
+        self.assertFalse((air & skin).any())
+        self.assertFalse((air & ~mask).any())
 
     def test_fixed_layer_does_not_line_an_internal_cavity(self):
         mask = self.np.zeros((15, 15, 15), dtype=bool)
@@ -73,17 +105,18 @@ class OuterSkinTests(unittest.TestCase):
         mask[6:9, 6:9, 6:9] = False
         shell = self.body.create_fixed_voxel_skin_shell(mask, 1)
         self.assertFalse(shell[6:9, 6:9, 6:9].any())
-        self.assertTrue(shell[2, 7, 7])
+        self.assertTrue(shell[3, 7, 7])
+        self.assertFalse(shell[5, 7, 7])
 
     def test_posterior_face_is_covered_and_shell_encloses_body(self):
         mask = self.np.zeros((15, 15, 15), dtype=bool)
         mask[5:10, 5:10, 5:10] = True
         shell = self.body.create_fixed_voxel_skin_shell(mask, 1)
-        self.assertTrue(shell[5:10, 4, 5:10].all())
-        self.assertTrue(shell[7, 7, 10])
-        self.assertTrue(shell[4, 7, 7])
+        self.assertTrue(shell[5:10, 5, 5:10].all())
+        self.assertTrue(shell[7, 7, 9])
+        self.assertTrue(shell[5, 7, 7])
         from scipy import ndimage as ndi
-        enclosed = ndi.binary_fill_holes(shell) & ~shell
+        enclosed = ndi.binary_fill_holes(shell)
         self.np.testing.assert_array_equal(enclosed, mask)
 
     def test_closed_one_voxel_skin_for_tapered_body_without_back_opening(self):
@@ -93,9 +126,9 @@ class OuterSkinTests(unittest.TestCase):
             mask[k, 7:18, 12 - half_width:13 + half_width] = True
         shell = self.body.create_fixed_voxel_skin_shell(mask, 1)
         from scipy import ndimage as ndi
-        self.np.testing.assert_array_equal(ndi.binary_fill_holes(shell) & ~shell, mask)
-        self.assertTrue(shell[5:20, 6, 12].all())
-        self.assertFalse(shell[5:20, 5, 12].any())
+        self.np.testing.assert_array_equal(ndi.binary_fill_holes(shell), mask)
+        self.assertTrue(shell[5:20, 7, 12].all())
+        self.assertFalse(shell[5:20, 6, 12].any())
 
     def test_voxel_layer_count_validation(self):
         mask = self.np.zeros((3, 3, 3), dtype=bool)
@@ -119,7 +152,7 @@ class OuterSkinTests(unittest.TestCase):
                 self.assertFalse((mask & ~envelope).any())
                 self.np.testing.assert_array_equal(mask, before)
                 from scipy import ndimage as ndi
-                self.np.testing.assert_array_equal(ndi.binary_fill_holes(shell) & ~shell, envelope)
+                self.np.testing.assert_array_equal(ndi.binary_fill_holes(shell), envelope)
 
     def test_envelope_preserves_back_and_voxels_at_ct_edges(self):
         mask = self.np.zeros((15, 15, 15), dtype=bool)

@@ -20,7 +20,7 @@ ISLAND_CLEANUP_EXEMPT_NAMES = {
 
 
 def reconcile_support(mask, interior, skin, write, read):
-    """Keep the bed reference outside the final envelope, including its outward skin."""
+    """Keep the bed reference outside the final envelope, including its skin."""
     mask = np.asarray(mask, dtype=bool)
     if mask.shape != interior.shape or mask.shape != skin.shape:
         raise RuntimeError("Support does not match the reference CT grid.")
@@ -41,7 +41,7 @@ def partition_voxels(read_mask, write_mask, names, priority, interior, skin,
                      air_minimum_size_voxels=0, minimum_island_voxels=0, locked_names=()):
     """Stream one class at a time; higher-priority classes claim voxels first.
 
-    The domain is the pre-shell body interior plus outward skin. Residual
+    The domain is the saved body interior plus its disjoint skin. Residual
     unlabeled voxels remain background when no catch-all class is configured.
     Re-read written masks to verify the actual stored output before returning.
     """

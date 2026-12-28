@@ -77,7 +77,7 @@ def check_unused_voxels(segmentation_name=SEGMENTATION_NAME, show_overlay=SHOW_P
     body_id = segmentation.GetSegmentIdBySegmentName("Body")
     if not body_id:
         raise RuntimeError("The Body skin segment is missing.")
-    # Independently rebuild the intended outward shell rather than trusting a
+    # Read the saved reference shell independently of a
     # potentially edited/incomplete Body mask to define the audit target.
     if node.GetAttribute("SolidBody.SkinMode") == "voxels":
         saved_skin = node.GetAttribute("SolidBody.SkinEnvelope")
@@ -89,7 +89,8 @@ def check_unused_voxels(segmentation_name=SEGMENTATION_NAME, show_overlay=SHOW_P
             raise RuntimeError("The saved voxel skin reference is invalid.")
         skin = np.unpackbits(np.frombuffer(skin_bytes, dtype=np.uint8), count=count).reshape(shape).astype(bool)
         domain = interior | skin
-        target_description = "saved body envelope plus %s-voxel external skin" % node.GetAttribute("SolidBody.SkinLayerVoxels")
+        target_description = "saved interior plus %s-voxel %s skin" % (
+            node.GetAttribute("SolidBody.SkinLayerVoxels"), node.GetAttribute("SolidBody.SkinDirection") or "legacy")
     else:
         thickness_text = node.GetAttribute("SolidBody.SkinThicknessMm")
         if not thickness_text:

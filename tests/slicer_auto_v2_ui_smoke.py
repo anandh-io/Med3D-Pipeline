@@ -18,25 +18,27 @@ try:
         combo.currentIndex = index
         assert panel.values()["outer_body"] == mode
         assert panel.fields["HU_MIN"].enabled == (mode != 1)
-        assert panel.fields["HOLLOW_THICKNESS_MM"].isHidden() == (mode != 2)
-        assert panel.fields["CLOSING_MM"].isHidden() == (mode == 2)
-        assert panel.fields["POSTERIOR_CUT_DEPTH_MM"].isHidden() == (mode == 1)
+        assert panel.configRows["HOLLOW_THICKNESS_MM"][1].isHidden()
+        assert not panel.configRows["SKIN_LAYER_VOXELS"][1].isHidden()
+        assert panel.configRows["CLOSING_MM"][1].isHidden() == (mode == 2)
+        assert panel.configRows["POSTERIOR_CUT_DEPTH_MM"][1].isHidden() == (mode == 1)
     combo.currentIndex = 0
-    panel.fields["HU_MIN"].text = "-260"
+    panel.fields["HU_MIN"].value = -260
     combo.currentIndex = 1
     assert panel.values()["HU_MIN"] == -500
-    panel.fields["HU_MIN"].text = "-480"
+    panel.fields["HU_MIN"].value = -480
     combo.currentIndex = 0
     assert panel.values()["HU_MIN"] == -260
     combo.currentIndex = 2
     assert panel.values()["HU_MIN"] == -240
     combo.currentIndex = 1
     assert panel.values()["HU_MIN"] == -480
-    panel.fields["HOLLOW_THICKNESS_MM"].text = "4.5"
-    panel.fields["AUTO_V2_JOINT_SMOOTHING"].text = "0.35"
+    assert panel.values()["SKIN_LAYER_VOXELS"] == 1
+    panel.fields["SKIN_LAYER_VOXELS"].value = 2
+    panel.fields["AUTO_V2_JOINT_SMOOTHING"].value = 0.35
     combo.currentIndex = 2
     combo.currentIndex = 1
-    assert panel.values()["HOLLOW_THICKNESS_MM"] == 4.5
+    assert panel.values()["SKIN_LAYER_VOXELS"] == 2
     assert panel.values()["AUTO_V2_JOINT_SMOOTHING"] == 0.35
     print("AUTO_V2_UI_CHOICES_RELATED_FIELDS_AND_VALUES_PASSED", flush=True)
     panel.deleteLater()

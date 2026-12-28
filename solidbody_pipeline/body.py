@@ -44,14 +44,18 @@ def build_external_body_envelope(mask, spacing_xyz, close_radius_mm, update=None
 
 
 def create_fixed_voxel_skin_shell(solid_body_mask, layers=1):
-    """Closed external voxel layers around the retained body, excluding cavities."""
+    """Reserve the surface inside the body, including thin tips and ridges."""
     if not isinstance(layers, (int, np.integer)) or isinstance(layers, bool) or layers < 1:
         raise ValueError("Skin layer count must be a positive integer.")
-    envelope = ndi.binary_fill_holes(fill_axial_holes(solid_body_mask))
-    shell = ndi.binary_dilation(
-        envelope, structure=ndi.generate_binary_structure(3, 3), iterations=int(layers)
-    ) & ~envelope
-    return shell
+    body = np.asarray(solid_body_mask, dtype=bool)
+    # Seal cavities before measuring depth. Only face-adjacent exterior voxels
+    # consume a layer. A cropped CT edge alone is not a skin surface.
+    envelope = ndi.binary_fill_holes(fill_axial_holes(body))
+    interior = ndi.binary_erosion(
+        envelope, structure=ndi.generate_binary_structure(3, 1),
+        iterations=int(layers), border_value=1,
+    )
+    return body & ~interior
 
 
 def create_outer_skin_shell(solid_body_mask, spacing_xyz, thickness_mm):
@@ -76,7 +80,7 @@ def pack_body_envelope(mask):
 def unpack_body_envelope(encoded, shape):
     """Restore an envelope, bounding decompression to the reference geometry."""
     if not encoded:
-        raise RuntimeError("The saved outward skin has no reference body envelope; start a fresh result.")
+        raise RuntimeError("The saved skin has no reference body envelope; start a fresh result.")
     voxel_count = int(np.prod(shape))
     byte_count = (voxel_count + 7) // 8
     try:

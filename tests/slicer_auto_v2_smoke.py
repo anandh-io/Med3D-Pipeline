@@ -1,4 +1,4 @@
-"""Real native effects, body-only execution and later Fat resumption."""
+"""Real native effects, inward skin and subsequent Air resumption."""
 from pathlib import Path
 import sys
 import traceback
@@ -7,7 +7,8 @@ import numpy as np
 import slicer
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
-    slicer.util.mainWindow().hide()
+    if slicer.util.mainWindow() is not None:
+        slicer.util.mainWindow().hide()
     from solidbody_pipeline import pipeline as p
     from solidbody_pipeline.body import unpack_body_envelope
     ct = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "AutoV2SmokeCT")
@@ -40,9 +41,10 @@ try:
     assert abs(node.GetDisplayNode().GetOpacity2DFill() - 0.35) < 1e-6
     assert not parameters.GetMasterVolumeIntensityMask()
     assert solid[15, 18, 18], "Internal slice cavity was not filled"
-    assert [e[1].get("SmoothingMethod", e[0]) for e in effects] == ["MORPHOLOGICAL_OPENING", "JOINT_TAUBIN", "Hollow"], effects
-    assert effects[-1][1]["ShellMode"] == "INSIDE_SURFACE"
-    assert node.GetAttribute("SolidBody.SkinMode") == "millimeters"
+    assert [e[1].get("SmoothingMethod", e[0]) for e in effects] == ["MORPHOLOGICAL_OPENING", "JOINT_TAUBIN"], effects
+    assert node.GetAttribute("SolidBody.SkinMode") == "voxels"
+    assert node.GetAttribute("SolidBody.SkinDirection") == "inward"
+    np.testing.assert_array_equal(shell, p.create_fixed_voxel_skin_shell(solid | shell))
     assert node.GetSegmentation().GetConversionParameter("Smoothing factor") == "0.6"
     # Simulate an old Bone result with an exterior artifact and an interior correction.
     bone = np.zeros_like(solid)
@@ -51,16 +53,29 @@ try:
     bone[0, 0, 0] = True
     bone_id = node.GetSegmentation().AddEmptySegment("Bone", "Bone")
     slicer.util.updateSegmentBinaryLabelmapFromArray(bone.astype(np.uint8), node, bone_id, ct)
-    with patch.object(p, "confirm_continue_stop", return_value=True), patch.object(p, "get_pipeline_ct", return_value=ct), patch.object(p, "validate_original_ct", return_value=values), patch.object(p, "POSTERIOR_CUT_DEPTH_MM", 0), patch.object(p, "tasks", ["fat"]), patch.object(slicer.util, "errorDisplay", side_effect=lambda message,*a,**kw: errors.append(message)), patch.object(slicer.util, "infoDisplay"):
+    prediction = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode")
+    prediction.SetReferenceImageGeometryParameterFromVolumeNode(ct)
+    sid = prediction.GetSegmentation().AddEmptySegment("trachea", "Trachea")
+    trachea = np.zeros_like(solid)
+    trachea[10:15, 16:21, 16:21] = True
+    trachea[0, 0, 0] = True
+    slicer.util.updateSegmentBinaryLabelmapFromArray(trachea.astype(np.uint8), prediction, sid, ct)
+    with patch.object(p, "run_total_task", return_value=prediction), patch.object(p, "confirm_continue_stop", return_value=True), patch.object(p, "get_pipeline_ct", return_value=ct), patch.object(p, "validate_original_ct", return_value=values), patch.object(p, "POSTERIOR_CUT_DEPTH_MM", 0), patch.object(p, "tasks", ["air"]), patch.object(slicer.util, "errorDisplay", side_effect=lambda message,*a,**kw: errors.append(message)), patch.object(slicer.util, "infoDisplay"):
         p.run_pipeline(outer_body=2)
     assert not errors, errors
     np.testing.assert_array_equal(slicer.util.arrayFromSegmentBinaryLabelmap(node, body_id, ct).astype(bool), shell)
     np.testing.assert_array_equal(slicer.util.arrayFromVolume(ct), values)
-    assert node.GetSegmentation().GetSegmentIdBySegmentName("Other")
+    def read(name):
+        sid = node.GetSegmentation().GetSegmentIdBySegmentName(name)
+        return slicer.util.arrayFromSegmentBinaryLabelmap(node, sid, ct).astype(bool)
+    air, airway = read("Air"), read("Trachea")
+    np.testing.assert_array_equal(airway, trachea & solid & ~bone)
+    assert air.any() and not (air & airway).any()
+    assert not ((air | airway) & ~solid).any()
     actual_bone = slicer.util.arrayFromSegmentBinaryLabelmap(node, bone_id, ct).astype(bool)
     np.testing.assert_array_equal(actual_bone, bone & solid)
     assert actual_bone[inside_index] and not actual_bone[0, 0, 0]
-    print("AUTO_V2_NATIVE_EFFECTS_AND_FAT_RESUMPTION_PASSED", flush=True)
+    print("AUTO_V2_INNER_SKIN_AND_AIR_RESUMPTION_PASSED", flush=True)
     slicer.app.exit(0)
 except BaseException:
     traceback.print_exc()

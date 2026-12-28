@@ -20,6 +20,7 @@ try:
     interior = np.zeros_like(values, dtype=bool)
     interior[2:12, 2:12, 2:12] = True
     shell = create_fixed_voxel_skin_shell(interior, SKIN_LAYER_VOXELS)
+    interior &= ~shell
     node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "ManualWorkflow")
     node.CreateDefaultDisplayNodes()
     node.SetReferenceImageGeometryParameterFromVolumeNode(ct)

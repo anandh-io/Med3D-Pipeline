@@ -395,7 +395,7 @@ class Panel(qt.QWidget):
                   "AUTO_V2_DISPLAY_SMOOTHING": "3D smoothing",
                   "HOLLOW_THICKNESS_MM": "Shell thickness (mm)",
                   "OPENING_MM": "Opening (mm)", "CLOSING_MM": "Closing (mm)",
-                  "GAUSSIAN_SIGMA_MM": "Gaussian (mm)", "SKIN_LAYER_VOXELS": "Skin layers",
+                  "GAUSSIAN_SIGMA_MM": "Gaussian (mm)", "SKIN_LAYER_VOXELS": "Inner skin (voxels)",
                   "SKIN_OPENING_CLOSE_RADIUS_MM": "Skin close (mm)",
                   "BONE_TOOL": "Bone tool",
                   "BONE_TOTALSEG_DEVICE": "Inference device",
@@ -1444,10 +1444,10 @@ class Panel(qt.QWidget):
             "POSTERIOR_CUT_DEPTH_MM": mode in (0, 2),
             "AUTO_V2_JOINT_SMOOTHING": mode == 2,
             "AUTO_V2_DISPLAY_SMOOTHING": mode == 2,
-            "HOLLOW_THICKNESS_MM": mode == 2,
+            "HOLLOW_THICKNESS_MM": False,  # Legacy field kept for saved configurations.
             "CLOSING_MM": mode != 2,
             "GAUSSIAN_SIGMA_MM": mode != 2,
-            "SKIN_LAYER_VOXELS": mode != 2,
+            "SKIN_LAYER_VOXELS": True,
             "SKIN_OPENING_CLOSE_RADIUS_MM": mode != 2,
         }
         for name, active in applicable.items():

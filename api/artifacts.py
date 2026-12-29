@@ -10,7 +10,7 @@ from .configuration import configuration_hash, resolve_configuration
 ROOT = Path(__file__).resolve().parents[1]
 PIPELINE_MODULES = (
     "config", "slicer_support", "progress", "air_fat", "partition",
-    "totalsegmentator", "moose", "body", "bone", "task_selection", "rtstruct", "pipeline",
+    "ts_worker", "totalsegmentator", "moose", "body", "bone", "task_selection", "rtstruct", "pipeline",
 )
 PUBLIC_PARAMETERS = ("outer_body", "target", "speed", "higher_order_resampling")
 CT_MODULES = {"original": ("slicer_support",), "2.5": ("slicer_support",),
@@ -19,7 +19,12 @@ CT_MODULES = {"original": ("slicer_support",), "2.5": ("slicer_support",),
 
 
 def module_sources(names):
-    return {name: (ROOT / "solidbody_pipeline" / (name + ".py")).read_text(encoding="utf-8") for name in names}
+    directory = ROOT / "solidbody_pipeline"
+    sources = {name: (directory / (name + ".py")).read_text(encoding="utf-8") for name in names}
+    if "ts_worker" in sources:
+        program = (directory / "ts_worker_main.py").read_text(encoding="utf-8")
+        sources["ts_worker"] += "\n_WORKER_SOURCE = " + repr(program) + "\n"
+    return sources
 
 
 def bundle(sources, entry, isolated=False):

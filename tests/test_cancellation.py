@@ -1,15 +1,12 @@
 """Cancellation must escape recovery handlers and reap the owned CLI."""
-import ast
-import codecs
-import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from solidbody_pipeline.progress import PipelineCancellation, PipelineCancelled, TaskLogProgress, stop_process_tree
+from unittest.mock import patch
+from solidbody_pipeline.progress import PipelineCancellation, PipelineCancelled
 
 
 class CancellationTests(unittest.TestCase):
@@ -24,28 +21,30 @@ class CancellationTests(unittest.TestCase):
                 self.fail("A stage handler swallowed cancellation")
 
     def test_close_during_inference_reaps_child_without_following_stage(self):
-        # Execute the actual CLI runner's polling/cleanup block using a harmless
-        # sleeping child instead of a model. A processed close event cancels it.
-        path = Path(__file__).resolve().parents[1] / "solidbody_pipeline/totalsegmentator.py"
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        runner = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_run_cli_task")
-        block = next(n for n in runner.body if isinstance(n, ast.Try) and n.finalbody
-                     and "stop_process_tree" in ast.unparse(n.finalbody[0]))
-        token = PipelineCancellation()
-        def update(*args):
-            token.cancel()
-            token.check()
-        update.check_cancelled = token.check
-        with tempfile.TemporaryDirectory() as directory:
-            namespace = dict(subprocess=subprocess, os=os, codecs=codecs, time=time,
-                command=[sys.executable, "-c", "import time; time.sleep(60)"],
-                log_path=str(Path(directory)/"inference.log"), child_environment=os.environ.copy(),
-                log_progress=TaskLogProgress(), last_progress_refresh=0,
-                update_progress=update, task_name="test", process=None,
-                slicer=SimpleNamespace(app=SimpleNamespace(processEvents=token.cancel)),
-                stop_process_tree=stop_process_tree)
-            started = time.monotonic()
-            with self.assertRaises(PipelineCancelled):
-                exec(compile(ast.Module(body=[block], type_ignores=[]), "<CLI cancellation>", "exec"), namespace)
-            self.assertIsNotNone(namespace["process"].poll())
-            self.assertLess(time.monotonic()-started, 15)
+        from solidbody_pipeline import totalsegmentator as ts
+        from solidbody_pipeline.ts_worker import InferenceWorker
+        for persistent in (False, True):
+            with self.subTest(persistent=persistent), tempfile.TemporaryDirectory() as directory:
+                script = "import time; time.sleep(60)"
+                worker = InferenceWorker(sys.executable, script, None) if persistent else None
+                token = PipelineCancellation()
+                def update(*args):
+                    token.cancel()
+                    token.check()
+                launched = []
+                popen = ts.subprocess.Popen
+                def launch(*args, **kwargs):
+                    process = popen(*args, **kwargs)
+                    launched.append(process)
+                    return process
+                started = time.monotonic()
+                with patch.object(ts.subprocess, "Popen", side_effect=launch), \
+                        self.assertRaises(PipelineCancelled):
+                    ts._execute_command(
+                        SimpleNamespace(app=SimpleNamespace(processEvents=token.cancel)),
+                        [sys.executable, "-c", script], str(Path(directory) / "inference.log"),
+                        "test", update, worker)
+                self.assertIsNotNone(launched[0].poll())
+                if persistent:
+                    self.assertIsNone(worker.process)
+                self.assertLess(time.monotonic() - started, 15)

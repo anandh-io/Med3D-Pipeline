@@ -18,6 +18,24 @@ CT volumes, segmentations, TotalSegmentator/MOOSE execution, temporary files,
 and the resulting MRML scene remain on the workstation. The API supplies code
 and configuration; normal processing does not upload the CT volume.
 
+## Local inference worker
+
+Slicer starts a local Python worker on the first TotalSegmentator task.
+Subsequent tasks and runs use that process while it is active. Each task
+runs fresh inference in its own temporary output directory. Only the CT
+export is shared within one pipeline run. MOOSE runs separately.
+
+With TotalSegmentator 2.18.0 and nnUNet 2.8.1, the worker can keep up to
+3 GiB of model tensors in system memory when space allows. It checks the
+model files and folds before reuse and releases GPU allocations between
+tasks. Other versions reuse the process and load their models normally.
+The Slicer log shows the worker process ID, task duration and model counts.
+
+The worker stops after five idle minutes or when Slicer closes. A failed
+or cancelled inference stops the worker. The next request starts a new one.
+For troubleshooting, set `MED3D_TS_WORKER=0` before starting Slicer to use
+the previous one-process-per-task mode.
+
 ## What it does
 
 - Selects a CT volume and processing workflow.

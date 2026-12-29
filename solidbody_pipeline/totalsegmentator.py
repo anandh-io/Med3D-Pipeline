@@ -5,6 +5,7 @@ import codecs
 import importlib.metadata
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sysconfig
@@ -14,6 +15,7 @@ import time
 import numpy as np
 
 from .progress import TaskLogProgress, stop_process_tree
+from .ts_worker import get_worker
 from .config import AI_TITLE, CONFIGURATION_IDENTITY, TOTAL_INDIVIDUAL_LABELS
 
 
@@ -234,6 +236,59 @@ def _write_audit(path, audit):
     os.replace(temporary_path, path)
 
 
+def _execute_command(slicer, command, log_path, task_name, update_progress, worker):
+    """Poll the child without blocking the Slicer UI and reap it on cancellation."""
+    process = None
+    exit_code = None
+    log_progress = TaskLogProgress()
+    last_progress_refresh = 0.0
+    child_environment = os.environ.copy()
+    child_environment["PYTHONUNBUFFERED"] = "1"
+    try:
+        with open(log_path, "w", encoding="utf-8") as output_log:
+            if worker is None:
+                process = subprocess.Popen(
+                    command, stdout=output_log, stderr=subprocess.STDOUT,
+                    env=child_environment, start_new_session=os.name != "nt",
+                )
+            else:
+                marker = Path(log_path).with_suffix(".done")
+                process = worker.start(command, log_path)
+            # Tail the existing log rather than using a pipe that could block
+            # the GUI or fill up while a large model is running.
+            with open(log_path, "rb") as progress_log:
+                decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                while True:
+                    if worker is not None and marker.exists():
+                        exit_code = worker.finish(marker)
+                        break
+                    if process.poll() is not None:
+                        if worker is None:
+                            exit_code = process.wait()
+                            break
+                        if marker.exists():
+                            continue
+                        raise RuntimeError("Inference worker stopped unexpectedly (exit %s)." % process.returncode)
+                    chunk = progress_log.read(65536)
+                    if chunk:
+                        log_progress.feed(decoder.decode(chunk))
+                    now = time.monotonic()
+                    if now - last_progress_refresh >= 1.0:
+                        update_progress("%s: %s" % (task_name, log_progress.phase))
+                        last_progress_refresh = now
+                    else:
+                        slicer.app.processEvents()
+                    check_cancelled = getattr(update_progress, "check_cancelled", lambda: None)
+                    check_cancelled()
+                    time.sleep(0.2)
+        return exit_code
+    finally:
+        if worker is None:
+            stop_process_tree(process)
+        elif exit_code != 0:
+            worker.close()
+
+
 def _run_cli_task(
     slicer, volume, task_name, quality, cpu, update_progress,
     task_output_dir, input_path, required_nonzero_labels=(),
@@ -344,44 +399,13 @@ def _run_cli_task(
         )
     )
     update_progress("Running %s task %s..." % (AI_TITLE, task_name))
-    process = None
     exit_code = None
     task_error = None
-    log_progress = TaskLogProgress()
-    last_progress_refresh = 0.0
-    child_environment = os.environ.copy()
-    child_environment["PYTHONUNBUFFERED"] = "1"
     try:
-        with open(log_path, "w", encoding="utf-8") as output_log:
-            process = subprocess.Popen(
-                command,
-                stdout=output_log,
-                stderr=subprocess.STDOUT,
-                env=child_environment,
-                **({"start_new_session": True} if os.name != "nt" else {}),
-            )
-            # Tail the existing log rather than using a pipe that could block
-            # the GUI or fill up while a large model is running.
-            with open(log_path, "rb") as progress_log:
-                decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-                while process.poll() is None:
-                    chunk = progress_log.read(65536)
-                    if chunk:
-                        log_progress.feed(decoder.decode(chunk))
-                    now = time.monotonic()
-                    if now - last_progress_refresh >= 1.0:
-                        update_progress("%s: %s" % (task_name, log_progress.phase))
-                        last_progress_refresh = now
-                    else:
-                        slicer.app.processEvents()
-                    check_cancelled = getattr(update_progress, "check_cancelled", lambda: None)
-                    check_cancelled()
-                    time.sleep(0.2)
-            exit_code = process.wait()
+        worker = get_worker(slicer, python_slicer, versions)
+        exit_code = _execute_command(slicer, command, log_path, task_name, update_progress, worker)
     except Exception as exc:
         task_error = exc
-    finally:
-        stop_process_tree(process)
 
     if requested_device == "gpu":
         try:

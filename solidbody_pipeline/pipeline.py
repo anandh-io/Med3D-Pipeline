@@ -10,6 +10,7 @@ import qt
 import vtk
 import numpy as np
 import gc
+import tempfile
 import time
 import json
 
@@ -95,12 +96,12 @@ def _brainstem_available():
     return has_valid_license_offline()[0] == "yes"
 
 
-def _brainstem_mask(slicer, volume, update_progress, higher_order_resampling):
+def _brainstem_mask(slicer, volume, update_progress, higher_order_resampling, run_dir=None):
     # brain_structures runs at normal resolution. Only import the brainstem ID.
     raw = run_total_task(
         slicer, volume, "brain_structures", ["brainstem"], update_progress,
         "normal", TS_CPU_ONLY, higher_order_resampling=higher_order_resampling,
-        required_nonzero_labels=(),
+        required_nonzero_labels=(), run_dir=run_dir,
     )
     try:
         return prediction_mask(slicer, volume, raw, "brainstem")
@@ -191,7 +192,8 @@ def run_pipeline(outer_body=2, target="original", speed="normal", higher_order_r
             owns_progress = True
         progress.show()
         slicer.app.processEvents()
-        return _run_pipeline(outer_body, target, speed, higher_order_resampling, progress)
+        with tempfile.TemporaryDirectory(prefix="Med3D_run_") as run_dir:
+            return _run_pipeline(outer_body, target, speed, higher_order_resampling, progress, run_dir)
     finally:
         if progress is not None:
             progress.close()
@@ -200,7 +202,7 @@ def run_pipeline(outer_body=2, target="original", speed="normal", higher_order_r
         slicer.app.setProperty("Med3DPipelineProcessing", False)
 
 
-def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_progress):
+def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_progress, run_dir):
     preflight_started = time.monotonic()
     preflight_stage = ["initialization", preflight_started]
     def preparation(message):
@@ -889,7 +891,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 total_segmentation = run_total_task(
                     slicer, volume, "total", None, updateProgress,
                     total_quality, TS_CPU_ONLY,
-                    higher_order_resampling=higher_order_resampling,
+                    higher_order_resampling=higher_order_resampling, run_dir=run_dir,
                 )
                 try:
                     general_labels = prediction_items(total_segmentation)
@@ -904,7 +906,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         updateProgress,
                         progressLabel,
                         _add_final_segment,
-                        higher_order_resampling=higher_order_resampling,
+                        higher_order_resampling=higher_order_resampling, run_dir=run_dir,
                     )
                     if prediction_items(total_segmentation) != general_labels:
                         raise RuntimeError("General prediction labels changed during Bone extraction. Tissue assembly stopped to prevent empty results.")
@@ -948,7 +950,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                     gc.collect()
 
                 if "tissues" in run_tasks and "Brainstem" in tissue_names:
-                    mask = _brainstem_mask(slicer, volume, updateProgress, higher_order_resampling)
+                    mask = _brainstem_mask(slicer, volume, updateProgress, higher_order_resampling, run_dir)
                     if not np.any(mask):
                         print("brain_structures returned an empty Brainstem mask for this CT.", flush=True)
                     _add_final_segment("Brainstem", mask, SEGMENT_COLORS["Brainstem"])
@@ -993,7 +995,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         slicer, volume, "total", ["trachea"], updateProgress,
                         total_quality, TS_CPU_ONLY,
                         higher_order_resampling=higher_order_resampling,
-                        required_nonzero_labels=["trachea"],
+                        required_nonzero_labels=["trachea"], run_dir=run_dir,
                     )
                     try:
                         trachea_id = next(

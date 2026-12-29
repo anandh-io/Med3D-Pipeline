@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -37,10 +36,10 @@ class OptionalTeethTests(unittest.TestCase):
         self.assertFalse(audit["complete"])
         self.assertTrue(audit["invalid"])
 
-    def test_existing_successful_inference_with_absent_teeth_is_reused(self):
-        manifest = {"exit_code": 0, "completed": False, "expected": self.expected, "versions": {}, "settings": {"required_nonzero_labels": self.expected}}
-        (self.output / "task_audit.json").write_text(json.dumps(manifest))
-        cached, audit = self.ts._task_cache_directory(str(self.root), "craniofacial_structures", self.expected, (3, 3, 3), self.affine, {}, {"required_nonzero_labels": ["skull"]})
-        self.assertEqual(cached, str(self.output))
-        self.assertTrue(audit["completed"])
-        self.assertEqual(audit["required_zero_voxel"], [])
+    def test_optional_teeth_present_but_empty_are_audited(self):
+        self.nib.save(self.nib.Nifti1Image(self.np.zeros((3, 3, 3), dtype="uint8"), self.affine),
+                      self.output / "teeth_lower.nii.gz")
+        audit = self.audit()
+        self.assertTrue(audit["complete"])
+        self.assertEqual(audit["optional_missing"], ["teeth_upper"])
+        self.assertEqual(audit["zero_voxel"], ["teeth_lower"])

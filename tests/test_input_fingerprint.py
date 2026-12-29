@@ -4,40 +4,39 @@ from types import SimpleNamespace
 import unittest
 
 
-class InputFingerprintTests(unittest.TestCase):
-    def test_fingerprint_uses_vtk_without_requiring_slicer_vtk_alias(self):
+class FreshInputTests(unittest.TestCase):
+    def test_wrong_export_geometry_stops_before_inference(self):
+        from pathlib import Path
+        from unittest.mock import patch
         try:
+            import nibabel as nib
             import numpy as np
             import vtk
         except ImportError:
-            self.skipTest("Run with PythonSlicer for NumPy and VTK")
+            self.skipTest("Run with PythonSlicer for NumPy, nibabel and VTK")
         from solidbody_pipeline import totalsegmentator as ts
 
-        data = np.arange(24, dtype=np.int32).reshape(2, 3, 4)
-        matrix = vtk.vtkMatrix4x4()
-        matrix.SetElement(0, 0, 1.101562)
-        matrix.SetElement(1, 1, 1.101562)
-        matrix.SetElement(2, 2, 2.5)
-        image = SimpleNamespace(GetMTime=lambda: 1, GetDimensions=lambda: (4, 3, 2))
-        volume = SimpleNamespace(GetImageData=lambda: image, GetID=lambda: "test-native-ct",
-                                 GetMTime=lambda: 1, GetSpacing=lambda: (1.101562, 1.101562, 2.5),
-                                 GetIJKToRASMatrix=lambda destination: destination.DeepCopy(matrix))
-        slicer = SimpleNamespace(util=SimpleNamespace(arrayFromVolume=lambda node: data))
-        self.assertFalse(hasattr(slicer, "vtkMatrix4x4"))
-        previous_cache = ts._INPUT_FINGERPRINTS
-        ts._INPUT_FINGERPRINTS = {}
-        try:
-            first = ts._input_fingerprint(slicer, volume)
-            self.assertEqual(len(first), 64)
-            self.assertEqual(first, ts._input_fingerprint(slicer, volume))
-            # Geometry participates in the fingerprint, preventing reuse of
-            # predictions for a differently positioned reference volume.
-            matrix.SetElement(0, 3, 10.0)
-            volume.GetMTime = lambda: 2
-            self.assertNotEqual(first, ts._input_fingerprint(slicer, volume))
-            np.testing.assert_array_equal(data, np.arange(24, dtype=np.int32).reshape(2, 3, 4))
-        finally:
-            ts._INPUT_FINGERPRINTS = previous_cache
+        volume = SimpleNamespace(
+            GetImageData=lambda: SimpleNamespace(GetDimensions=lambda: (4, 3, 2)),
+            GetIJKToRASMatrix=lambda matrix: matrix.Identity())
+        exported = []
+
+        def export(node, path, properties):
+            exported.append(Path(path))
+            affine = np.eye(4)
+            affine[0, 3] = 10.0
+            nib.save(nib.Nifti1Image(np.zeros((4, 3, 2), dtype=np.int16), affine), path)
+            return True
+
+        slicer = SimpleNamespace(util=SimpleNamespace(exportNode=export))
+        with patch.object(ts, "_expected_labels", return_value=["brain"]), \
+                patch.object(ts, "_command_paths", return_value=("python", "ts")), \
+                patch.object(ts.subprocess, "Popen") as launch:
+            with self.assertRaisesRegex(RuntimeError, "geometry"):
+                ts.run_total_task(slicer, volume, "total", None, lambda msg: None, "normal", False)
+        launch.assert_not_called()
+        self.assertEqual(len(exported), 1)
+        self.assertFalse(exported[0].parent.exists())
 
 
 if __name__ == "__main__":

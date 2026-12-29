@@ -25,7 +25,7 @@ def create_bone_from_totalsegmentator(
     update_progress,
     progress_label,
     add_final_segment,
-    higher_order_resampling=False,
+    higher_order_resampling=False, run_dir=None,
 ):
     """Create the requested bone, gland, vessel, cartilage and eye labels."""
     update_progress()
@@ -205,7 +205,7 @@ def create_bone_from_totalsegmentator(
             "normal",
             BONE_TOTALSEG_DEVICE == "cpu",
             higher_order_resampling=higher_order_resampling,
-            required_nonzero_labels=required_nonzero[task_name],
+            required_nonzero_labels=required_nonzero[task_name], run_dir=run_dir,
         )
         try:
             from totalsegmentator.map_to_binary import class_map

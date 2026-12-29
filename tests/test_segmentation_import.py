@@ -50,7 +50,7 @@ class SegmentationImportTests(unittest.TestCase):
         volume = SimpleNamespace(GetImageData=lambda: SimpleNamespace(GetDimensions=lambda: (4, 3, 2)),
                                  GetName=lambda: "CT", GetID=lambda: "ct-id")
         with patch.object(ts, "_expected_labels", return_value=expected), \
-                patch.object(ts, "_run_cli_task", return_value=("existing-validated-cache", {"complete": True, "missing": ["teeth_upper", "teeth_lower"] if missing_teeth else []})) as run:
+                patch.object(ts, "_run_cli_task", return_value=("fresh-output", {"complete": True, "missing": ["teeth_upper", "teeth_lower"] if missing_teeth else []})) as run:
             result = ts.run_total_task(slicer, volume, "craniofacial_structures" if missing_teeth else "total", None, lambda *args: None, "normal", False,
                                        higher_order_resampling=True)
             self.assertTrue(run.call_args.kwargs["higher_order_resampling"])

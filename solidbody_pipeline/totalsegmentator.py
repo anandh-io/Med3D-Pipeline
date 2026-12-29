@@ -2,7 +2,6 @@
 
 import gc
 import codecs
-import hashlib
 import importlib.metadata
 import json
 import os
@@ -18,48 +17,9 @@ from .progress import TaskLogProgress, stop_process_tree
 from .config import AI_TITLE, CONFIGURATION_IDENTITY, TOTAL_INDIVIDUAL_LABELS
 
 
-_INPUT_FINGERPRINTS = {}
 _THREADS_RESAMPLE = 1
 _THREADS_SAVING = 1
 _OPTIONAL_MISSING_LABELS = {"craniofacial_structures": {"teeth_upper", "teeth_lower"}}
-
-
-def _input_fingerprint(slicer, volume):
-    """Hash the input in small slabs so caching does not duplicate the CT."""
-    import vtk
-
-    image_data = volume.GetImageData()
-    if image_data is None:
-        raise RuntimeError("The TotalSegmentator input volume has no image data.")
-    cache_key = (
-        volume.GetID(),
-        volume.GetMTime(),
-        image_data.GetMTime(),
-    )
-    if cache_key in _INPUT_FINGERPRINTS:
-        return _INPUT_FINGERPRINTS[cache_key]
-
-    array = slicer.util.arrayFromVolume(volume)
-    digest = hashlib.sha256()
-    digest.update(str(tuple(image_data.GetDimensions())).encode("ascii"))
-    digest.update(str(tuple(volume.GetSpacing())).encode("ascii"))
-    digest.update(str(array.dtype).encode("ascii"))
-    matrix = vtk.vtkMatrix4x4()
-    volume.GetIJKToRASMatrix(matrix)
-    digest.update(
-        repr(
-            tuple(
-                matrix.GetElement(row, column)
-                for row in range(4)
-                for column in range(4)
-            )
-        ).encode("ascii")
-    )
-    for z_start in range(0, array.shape[0], 8):
-        digest.update(np.ascontiguousarray(array[z_start:z_start + 8]).view(np.uint8))
-    fingerprint = digest.hexdigest()
-    _INPUT_FINGERPRINTS[cache_key] = fingerprint
-    return fingerprint
 
 
 def _installed_version(package_name):
@@ -274,65 +234,9 @@ def _write_audit(path, audit):
     os.replace(temporary_path, path)
 
 
-def _task_cache_directory(
-    root, task_name, expected_labels, dimensions, affine, versions, settings
-):
-    candidates = [
-        os.path.join(root, task_name),
-    ]
-    candidates.extend(
-        os.path.join(root, name)
-        for name in sorted(os.listdir(root), reverse=True)
-        if name.startswith(task_name + "_attempt_")
-    )
-    for output_dir in candidates:
-        manifest_path = os.path.join(output_dir, "task_audit.json")
-        if not os.path.isfile(manifest_path):
-            continue
-        try:
-            with open(manifest_path, "r", encoding="utf-8") as manifest_file:
-                manifest = json.load(manifest_file)
-            # Required nonempty labels are an acceptance policy, not a model
-            # input. Re-audit successful inference when that policy changes.
-            prediction_settings = {key: value for key, value in settings.items()
-                                   if key != "required_nonzero_labels"}
-            saved_settings = {key: value for key, value in manifest.get("settings", {}).items()
-                              if key != "required_nonzero_labels"}
-            if (
-                manifest.get("exit_code") == 0
-                and manifest.get("expected") == expected_labels
-                and manifest.get("versions") == versions
-                and saved_settings == prediction_settings
-            ):
-                prediction = None
-                if manifest.get("output_format") == "multilabel-v1":
-                    audit, prediction = _audit_multilabel(
-                        output_dir, task_name, expected_labels, dimensions, affine
-                    )
-                elif "output_format" not in manifest:
-                    audit = _audit_output_directory(
-                        output_dir, expected_labels, dimensions, affine,
-                        _OPTIONAL_MISSING_LABELS.get(task_name, ())
-                    )
-                else:
-                    continue
-                audit["required_nonzero_labels"] = sorted(settings.get("required_nonzero_labels", ()))
-                audit["required_zero_voxel"] = sorted(
-                    set(audit["required_nonzero_labels"]) & set(audit["zero_voxel"])
-                )
-                if audit["complete"] and not audit["required_zero_voxel"]:
-                    audit["completed"] = True
-                    if prediction is not None:
-                        audit["_prediction"] = prediction
-                    return output_dir, audit
-        except (OSError, ValueError, json.JSONDecodeError):
-            continue
-    return None, None
-
-
 def _run_cli_task(
     slicer, volume, task_name, quality, cpu, update_progress,
-    required_nonzero_labels=(),
+    task_output_dir, input_path, required_nonzero_labels=(),
     higher_order_resampling=False,
 ):
     import vtk
@@ -374,84 +278,20 @@ def _run_cli_task(
         dtype=np.float64,
     )
 
-    cache_root = os.path.join(
-        tempfile.gettempdir(),
-        "SlicerTotalSegmentatorCache",
-        _input_fingerprint(slicer, volume),
-    )
-    os.makedirs(cache_root, exist_ok=True)
-    cached_dir, cached_audit = _task_cache_directory(
-        cache_root,
-        task_name,
-        expected_labels,
-        image_dimensions,
-        reference_affine,
-        versions,
-        settings,
-    )
-    if cached_dir:
-        update_progress("Reusing cached %s predictions; validating saved labels..." % task_name)
-        with open(
-            os.path.join(cached_dir, "task_audit.json"),
-            "r",
-            encoding="utf-8",
-        ) as manifest_file:
-            cached_manifest = json.load(manifest_file)
-        print(
-            "TotalSegmentator task '%s': reusing validated cache at %s."
-            % (task_name, cached_dir)
-        )
-        audit = dict(cached_manifest)
-        audit.update(cached_audit)
-        audit.update(
-            {
-                "exit_code": 0,
-                "cache_hit": True,
-                "output_directory": cached_dir,
-                "settings": settings,
-            }
-        )
-        _print_task_audit(task_name, audit)
-        return cached_dir, audit
-
     python_slicer, total_segmentator = _command_paths(slicer)
     import nibabel as nib
 
-    input_path = os.path.join(cache_root, "input_ct.nii.gz")
-    input_matches = False
-    if os.path.isfile(input_path):
-        try:
-            input_image = nib.load(input_path)
-            input_matches = (
-                tuple(input_image.shape[:3]) == image_dimensions
-                and np.allclose(input_image.affine, reference_affine, atol=1e-4)
-            )
-        except Exception as exc:
-            print("Cached TotalSegmentator input could not be read: %s" % exc)
-    if not input_matches:
-        update_progress("Saving the CT input for %s (large volumes can take time)..." % task_name)
-        if os.path.isfile(input_path):
-            input_path = os.path.join(
-                cache_root, "input_ct_rebuilt_%d.nii.gz" % int(time.time())
-            )
-        if not slicer.util.saveNode(volume, input_path):
-            raise RuntimeError("Could not save the selected CT as temporary NIfTI.")
-        input_image = nib.load(input_path)
-        if (
-            tuple(input_image.shape[:3]) != image_dimensions
-            or not np.allclose(input_image.affine, reference_affine, atol=1e-4)
-        ):
-            raise RuntimeError(
-                "The saved NIfTI input does not match the selected CT geometry."
-            )
+    # Only the CT export is shared by tasks in a single pipeline invocation.
+    # Each prediction always starts in an empty, independently owned directory.
+    if not os.path.isfile(input_path):
+        update_progress("Exporting the current CT for %s..." % task_name)
+        if not slicer.util.exportNode(volume, input_path, {}):
+            raise RuntimeError("Could not export the selected CT as temporary NIfTI.")
+    input_image = nib.load(input_path)
+    if (input_image.shape != image_dimensions
+            or not np.allclose(input_image.affine, reference_affine, atol=1e-4)):
+        raise RuntimeError("The exported NIfTI input does not match the selected CT geometry.")
 
-    task_output_dir = os.path.join(cache_root, task_name)
-    if os.path.exists(task_output_dir):
-        task_output_dir = tempfile.mkdtemp(
-            prefix=task_name + "_attempt_", dir=cache_root
-        )
-    else:
-        os.makedirs(task_output_dir)
     log_path = os.path.join(task_output_dir, "totalsegmentator.log")
     command = [
         python_slicer,
@@ -593,7 +433,6 @@ def _run_cli_task(
                     set(required_nonzero_labels) & set(audit["zero_voxel"])
                 )
             ),
-            "cache_hit": False,
             "versions": versions,
             "settings": settings,
             "command": command,
@@ -607,9 +446,7 @@ def _run_cli_task(
     _print_task_audit(task_name, audit)
     if task_error is not None:
         raise RuntimeError(
-            "Could not run TotalSegmentator task '%s': %s. Output and audit "
-            "were retained at %s."
-            % (task_name, task_error, task_output_dir)
+            "Could not run TotalSegmentator task '%s': %s" % (task_name, task_error)
         ) from task_error
     if exit_code != 0:
         try:
@@ -618,19 +455,14 @@ def _run_cli_task(
         except OSError as cleanup_error:
             log_tail = "Could not read task log: %s" % cleanup_error
         raise RuntimeError(
-            "TotalSegmentator task '%s' failed with exit code %s. "
-            "Output and audit were retained at %s.\n%s"
-            % (task_name, exit_code, task_output_dir, log_tail)
+            "TotalSegmentator task '%s' failed with exit code %s.\n%s"
+            % (task_name, exit_code, log_tail)
         )
     if not audit["complete"] or audit["required_zero_voxel"]:
         raise RuntimeError(
-            "TotalSegmentator task '%s' did not produce a complete readable "
-            "prediction with non-empty required labels %s. See task audit at %s."
-            % (
-                task_name,
-                audit["required_zero_voxel"],
-                os.path.join(task_output_dir, "task_audit.json"),
-            )
+            "TotalSegmentator task '%s' returned incomplete output. "
+            "Missing: %s. Invalid: %s. Required but empty: %s."
+            % (task_name, audit["missing"], audit["invalid"], audit["required_zero_voxel"])
         )
     # Only pass the in-memory array to the consumer, never into the JSON manifest.
     if prediction is not None:
@@ -659,7 +491,7 @@ def _print_task_audit(task_name, audit):
             audit.get("invalid", []),
             audit.get("zero_voxel", []),
             status,
-            audit.get("output_directory", "<cache>"),
+            audit.get("output_directory", "<temporary output>"),
         )
     )
 
@@ -667,7 +499,7 @@ def _print_task_audit(task_name, audit):
 def run_total_task(
     slicer, volume, task_name, subset_labels, update_progress, quality, cpu,
     higher_order_resampling=False,
-    required_nonzero_labels=None,
+    required_nonzero_labels=None, run_dir=None,
 ):
     """Run one synchronous task, audit its files, and import only complete output."""
     start_task = getattr(update_progress, "start_task", None)
@@ -693,16 +525,23 @@ def run_total_task(
     )
     if set(required_labels) - set(labels_to_import):
         raise ValueError("Required nonempty labels must also be selected for import.")
-    task_output_dir, audit = _run_cli_task(
-        slicer,
-        volume,
-        task_name,
-        quality,
-        cpu,
-        update_progress,
-        required_nonzero_labels=required_labels,
-        higher_order_resampling=higher_order_resampling,
-    )
+    with tempfile.TemporaryDirectory(prefix="Med3D_TS_", dir=run_dir) as task_dir:
+        input_path = os.path.join(run_dir or task_dir, "input_ct.nii.gz")
+        task_output_dir, audit = _run_cli_task(
+            slicer, volume, task_name, quality, cpu, update_progress,
+            task_dir, input_path, required_nonzero_labels=required_labels,
+            higher_order_resampling=higher_order_resampling,
+        )
+        return _import_prediction(
+            slicer, volume, task_name, task_output_dir, audit, update_progress,
+            labels_to_import, optional_teeth, subset_labels,
+        )
+
+
+def _import_prediction(
+    slicer, volume, task_name, task_output_dir, audit, update_progress,
+    labels_to_import, optional_teeth, subset_labels,
+):
     absent_optional = optional_teeth & set(audit.get("missing", ()))
     if absent_optional:
         print("TotalSegmentator %s: optional teeth outputs missing (%s); continuing Bone without them." % (
@@ -715,7 +554,7 @@ def run_total_task(
             task_name, len(prediction.codes)))
         return prediction
 
-    # Existing per-label caches and tasks without --ml keep the Slicer importer.
+    # Tasks without --ml still use the Slicer importer.
     update_progress("Importing %s labels into Slicer..." % task_name)
     temp_name = slicer.mrmlScene.GenerateUniqueName(
         "_TS_Temporary_" + task_name
@@ -727,9 +566,6 @@ def run_total_task(
     temp_segmentation.SetReferenceImageGeometryParameterFromVolumeNode(volume)
     temp_segmentation.SetAttribute("SolidBody.TemporaryOwner", "TotalSegmentator")
     temp_segmentation.SetAttribute("SolidBody.TotalSegmentatorTask", task_name)
-    temp_segmentation.SetAttribute(
-        "SolidBody.TotalSegmentatorOutputDirectory", task_output_dir
-    )
     try:
         slicer.app.processEvents()
         widget = slicer.modules.totalsegmentator.widgetRepresentation().self()

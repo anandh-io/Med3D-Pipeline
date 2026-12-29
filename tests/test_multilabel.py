@@ -1,6 +1,5 @@
 """Exercise the TotalSegmentator --ml contract without model weights or a GPU."""
 
-import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -67,7 +66,7 @@ class MultilabelTests(unittest.TestCase):
         self.assertEqual(audit["optional_missing"], ["teeth_upper"])
         self.assertNotIn("teeth_upper", source.codes)
 
-    def test_fresh_cli_then_cached_subset_without_mrml(self):
+    def test_every_call_launches_fresh_inference_and_cleans_up(self):
         try:
             import vtk
         except ImportError:
@@ -77,11 +76,14 @@ class MultilabelTests(unittest.TestCase):
             GetImageData=lambda: SimpleNamespace(GetDimensions=lambda: self.data.shape),
             GetIJKToRASMatrix=lambda matrix: matrix.DeepCopy(self.affine.ravel()),
             GetID=lambda: "ct", GetName=lambda: "test")
-        cache = self.root / "SlicerTotalSegmentatorCache" / "test"
-        cache.mkdir(parents=True)
-        nib.save(nib.Nifti1Image(self.data, self.affine), cache / "input_ct.nii.gz")
-        self.enterContext(patch.object(ts.tempfile, "gettempdir", return_value=str(self.root)))
-        self.enterContext(patch.object(ts, "_input_fingerprint", return_value="test"))
+        exports = []
+        outputs = []
+        def export(node, path, properties):
+            exports.append(Path(path))
+            nib.save(nib.Nifti1Image(self.data, self.affine), path)
+            return True
+
+        slicer = SimpleNamespace(util=SimpleNamespace(exportNode=export))
         self.enterContext(patch.object(ts, "_command_paths", return_value=("python", "ts")))
         self.enterContext(patch.object(ts, "_installed_version", return_value="test"))
 
@@ -91,14 +93,16 @@ class MultilabelTests(unittest.TestCase):
             self.assertIn("--fast", command)
             target = Path(command[command.index("-o") + 1])
             self.assertEqual(target.name, "labels.nii.gz")
+            self.assertFalse(target.exists())
+            outputs.append(target)
             self.write(target)
             return SimpleNamespace(poll=lambda: 0, wait=lambda: 0)
 
         run = self.enterContext(patch.object(ts.subprocess, "Popen", side_effect=launch))
 
-        def predict(subset):
-            return ts.run_total_task(None, volume, "total", subset, lambda msg: None,
-                                     "fast", False, higher_order_resampling=True)
+        def predict(subset, run_dir=None):
+            return ts.run_total_task(slicer, volume, "total", subset, lambda msg: None,
+                                     "fast", False, higher_order_resampling=True, run_dir=run_dir)
 
         source = predict(None)
         for code, name in self.codes.items():
@@ -108,14 +112,24 @@ class MultilabelTests(unittest.TestCase):
         self.assertFalse(source.data.flags.writeable)
         ts.release_prediction(None, source)
         self.assertIsNone(source.data)
-        manifest = json.loads((cache / "total" / "task_audit.json").read_text())
-        self.assertEqual(manifest["output_format"], "multilabel-v1")
-        self.assertEqual(manifest["zero_voxel"], ["empty"])
-        source = predict(["trachea"])
-        self.assertEqual(ts.prediction_items(source), (("trachea", "trachea"),))
-        self.assertEqual(run.call_count, 1)
-        (cache / "total" / "labels.nii.gz").write_bytes(b"truncated")
-        predict(["brain"])
+        self.assertFalse(outputs[0].parent.exists())
+        source = predict(None)
         self.assertEqual(run.call_count, 2)
-        with self.assertRaisesRegex(RuntimeError, "empty"):
-            predict(["empty"])
+        self.assertEqual(len(exports), 2)
+        self.assertNotEqual(exports[0], exports[1])
+        self.assertTrue(all(not path.exists() for path in exports))
+        ts.release_prediction(None, source)
+
+        # Within a pipeline invocation only the input export can be shared.
+        with tempfile.TemporaryDirectory() as run_dir:
+            source = predict(["trachea"], run_dir)
+            self.assertEqual(ts.prediction_items(source), (("trachea", "trachea"),))
+            ts.release_prediction(None, source)
+            with self.assertRaisesRegex(RuntimeError, "empty"):
+                predict(["empty"], run_dir)
+            self.assertEqual(run.call_count, 4)
+            self.assertEqual(len(exports), 3)
+            self.assertEqual(len(set(outputs)), 4)
+            self.assertTrue(all(not path.parent.exists() for path in outputs))
+            self.assertTrue(exports[-1].exists())
+        self.assertFalse(exports[-1].exists())

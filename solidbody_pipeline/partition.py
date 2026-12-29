@@ -13,6 +13,7 @@ _PROTECTED_MASK_BUDGET = 64 * 1024**2
 # Small direct predictions can fall below the general component threshold.
 # Anatomy priority and body clipping still apply to all of these labels.
 ISLAND_CLEANUP_EXEMPT_NAMES = {
+    "Pituitary", "Glottis", "Larynx_SG", "BuccalMucosa", "Cavity_Oral", "Lips",
     "Brainstem", "costal_cartilages", "Thyroid", "ThyroidCartilage", "Hyoid",
     "Submandibular_L", "Submandibular_R", "Parotid_L", "Parotid_R",
     "InternalCarotid_L", "InternalCarotid_R", "InternalJugular_L", "InternalJugular_R",

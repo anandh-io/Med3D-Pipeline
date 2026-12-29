@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, HTTPBasic, HTTPBasicCredentials
 
 from api.configuration import ConfigurationInvalid, SCHEMA_VERSION, metadata, request_schema, resolve_configuration
-from solidbody_pipeline.config import INTERNAL_MAPPING_VERSION, NAME, VERSION
+from solidbody_pipeline.config import INTERNAL_LABEL_NAMES, INTERNAL_MAPPING_VERSION, NAME, VERSION
 from api.artifacts import (PIPELINE_MODULES, artifact, build_configured_script,
                            module_sources,
                            build_pipeline_script, build_ct_enhancement_script)
@@ -416,8 +416,11 @@ def get_ui_code():
     """Public Slicer UI and defaults; processing routes are public."""
     source = Path(__file__).with_name("ui.py").read_text(encoding="utf-8")
     header = "import json\nMETADATA = json.loads(" + repr(json.dumps(metadata())) + ")\n"
+    root = Path(__file__).resolve().parents[1]
+    header += "HANSEG_SETUP = " + repr((root / "tools/setup_hanseg.py").read_text(encoding="utf-8")) + "\n"
+    header += "HANSEG_WORKER = " + repr((root / "solidbody_pipeline/hanseg_worker.py").read_text(encoding="utf-8")) + "\n"
     exporter = Path(__file__).with_name("dataset_export.py").read_text(encoding="utf-8")
-    header += "_dataset_namespace = {}\nexec(compile(" + repr(exporter) + ", '<Med3D Pipeline dataset export>', 'exec'), _dataset_namespace)\n"
+    header += "_dataset_namespace = {'INTERNAL_LABEL_NAMES': " + repr(INTERNAL_LABEL_NAMES) + "}\nexec(compile(" + repr(exporter) + ", '<Med3D Pipeline dataset export>', 'exec'), _dataset_namespace)\n"
     header += "DATASET_EXPORT = _dataset_namespace['export_dataset']\nDATASET_INSPECT = _dataset_namespace['inspect_dataset']\n"
     header += "DATASET_PATIENT_ID = _dataset_namespace['normalize_patient_id']\n"
     header += "DATASET_NEXT_NUMBER = _dataset_namespace['suggest_patient_number']\n"

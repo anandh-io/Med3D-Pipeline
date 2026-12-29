@@ -34,6 +34,7 @@ AIR_LATERAL_MARGIN_MM = 0.0    # Optional lateral trimming, off with inward skin
 AIR_MAX_LATERAL_DISTANCE_MM = 40.0
 AIR_PROFILE_VERSION = "internal-cavity-v12-inner-skin"
 TS_QUALITY = "normal"
+HANSEG_CT = False  # Optional isolated head and neck segmentation worker.
 TS_CPU_ONLY = False
 TS_GROUP_NAMES = ["Brain", "SpinalCord", "Thyroid", "Oesophagus", "Trachea"]
 # ---------------------------------------------------------------------------
@@ -137,6 +138,9 @@ SEGMENT_COLORS = {
     "Skull": _rgb("#334155"), "Mandible": _rgb("#3F6212"),
     "Eye_L": _rgb("#0891B2"), "Eye_R": _rgb("#075985"),
     "EyeLens_L": _rgb("#0E7490"), "EyeLens_R": _rgb("#155E75"),
+    "Cavity_Oral": _rgb("#0F5378"), "Lips": _rgb("#991B46"),
+    "Glottis": _rgb("#62429A"), "Larynx_SG": _rgb("#16775A"),
+    "Pituitary": _rgb("#AB430E"), "BuccalMucosa": _rgb("#8E216D"),
     "Cochlea_L": _rgb("#A32E67"), "Cochlea_R": _rgb("#007999"),
     "OpticChiasm": _rgb("#A34805"), "CavernousSinus": _rgb("#52780B"),
     "OpticNerve_L": _rgb("#1D4ED8"), "OpticNerve_R": _rgb("#3730A3"),

@@ -40,6 +40,7 @@ from .config import (
     SKIN_LAYER_VOXELS,
     SKIN_OPENING_CLOSE_RADIUS_MM,
     HU_MIN,
+    HANSEG_CT,
     INTERNAL_LABEL_NAMES,
     INTERNAL_MAPPING_VERSION,
     MANUAL_LABELS,
@@ -85,6 +86,7 @@ from .totalsegmentator import (
 from .progress import elapsed_text, PipelineCancellation
 from .partition import partition_voxels, reconcile_support
 from .config import tasks
+from . import hanseg
 from .task_selection import bone_outputs, plan_tasks
 from .rtstruct import rtstruct_gtv_mask
 
@@ -236,6 +238,10 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
 
     preparation("Matching existing results and checking selected tasks...")
     pipeline_version = "grouped11-original-external-envelope-v1" if original_input else "grouped11-interpolated-external-envelope-v1"
+    priority = list(VOXEL_CLASS_PRIORITY)
+    if HANSEG_CT:
+        air_index = priority.index("Air")
+        priority[air_index:air_index] = hanseg.NEW
     matching_segmentations = [
         node
         for node in slicer.util.getNodesByClass("vtkMRMLSegmentationNode")
@@ -253,7 +259,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
         ))
         and (node.GetAttribute("SolidBody.PipelineSpeed") or "normal") == speed
         and (node.GetAttribute("SolidBody.HigherOrderResampling") or "false") == str(higher_order_resampling).lower()
-        and node.GetAttribute("SolidBody.VoxelPriority") in (None, json.dumps(VOXEL_CLASS_PRIORITY))
+        and node.GetAttribute("SolidBody.VoxelPriority") in (None, json.dumps(priority))
         and (((node.GetSegmentation().GetSegmentIdBySegmentName(BODY_NAME)
               or node.GetSegmentation().GetSegmentIdBySegmentName("BodyShell"))
               and node.GetSegmentation().GetSegmentIdBySegmentName(REMOVED_NAME))
@@ -273,6 +279,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
         current = existing_segmentation.GetSegmentation()
         existing_names_for_plan = {current.GetNthSegment(i).GetName() for i in range(current.GetNumberOfSegments())}
     tissue_names = [name for name in INTERNAL_LABEL_NAMES if name != "Bone"]
+    if HANSEG_CT:
+        tissue_names.extend(hanseg.NEW)
     if "tissues" in tasks and not _brainstem_available():
         # Exclude it before planning replacement so an existing mask stays protected.
         tissue_names.remove("Brainstem")
@@ -295,6 +303,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             % volume.GetName()
         )
 
+    if HANSEG_CT and "tissues" in run_tasks:
+        hanseg.interpreter()
     preparation("Preparing selected RTSTRUCT GTV...")
     gtv_input = rtstruct_gtv_mask(slicer, volume) if "gtv" in run_tasks else None
     task_outputs = {"body": {BODY_NAME, REMOVED_NAME}, "gtv": {"GTV"}, "bone": bone_outputs(tissue_names),
@@ -474,6 +484,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
     progressTimer.connect("timeout()", refresh_progress)
     progressTimer.start()
 
+    segmentation = existing_segmentation
     try:
         updateProgress("Reading the selected CT volume...")
         print("Pipeline target=%s; speed=%s; total quality=%s; body quality=%s; specialist head/neck tasks=normal."
@@ -494,7 +505,6 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                     volume.GetName(),
                 )
             )
-        segmentation = existing_segmentation
         segmentation_object = None
         body_id = _body_segment_id(segmentation.GetSegmentation()) if segmentation else None
         removed_id = (
@@ -865,14 +875,14 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 slicer.util.updateSegmentBinaryLabelmapFromArray(mask.astype(np.uint8), segmentation, segment_id, volume)
 
             report = partition_voxels(
-                read_mask, write_mask, names, VOXEL_CLASS_PRIORITY, solid_body_mask, final_body,
+                read_mask, write_mask, names, priority, solid_body_mask, final_body,
                 fill_gaps=fill_gaps, diagnostic_name=REMOVED_NAME, update=updateProgress,
                 air_minimum_size_voxels=AIR_MIN_ISLAND_VOXELS if fill_gaps or air_cleanup else 0,
                 minimum_island_voxels=MIN_ISLAND_VOXELS,
                 locked_names=protected_names, log_timing=print,
             )
             segmentation.SetAttribute("SolidBody.VoxelPartitionAudit", json.dumps(report, sort_keys=True))
-            segmentation.SetAttribute("SolidBody.VoxelPriority", json.dumps(VOXEL_CLASS_PRIORITY))
+            segmentation.SetAttribute("SolidBody.VoxelPriority", json.dumps(priority))
             segmentation.SetAttribute("SolidBody.EffectiveVoxelPriority", json.dumps(report["effective_priority"]))
             segmentation.SetAttribute("SolidBody.VoxelPartitionComplete", "true" if fill_gaps else "false")
             partition_verified = fill_gaps
@@ -1110,6 +1120,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 slicer.util.errorDisplay(message)
 
         # Execute the confirmed task plan in the fixed anatomical stage order.
+        hanseg_audit = None
         if "gtv" in run_tasks:
             updateProgress("Importing the RTSTRUCT tumor contour...", stage=3, title="GTV tumor contour")
             tumor_mask, source = gtv_input
@@ -1130,6 +1141,10 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             # TotalSegmentator fallback and does not require MOOSE.
             if BONE_TOOL == "skeleton":
                 assert_moose_available()
+            if HANSEG_CT and "tissues" in run_tasks:
+                # Finish this worker before starting the TotalSegmentator GPU queue.
+                hanseg_labels, hanseg_audit = hanseg.run(
+                    slicer, volume, run_dir, updateProgress, TS_CPU_ONLY or BONE_TOTALSEG_DEVICE == "cpu")
             seg = segmentation.GetSegmentation()
             replace_names = ([] if "bone" not in run_tasks else sorted(task_outputs["bone"])) + ([] if "tissues" not in run_tasks else tissue_names)
             for name in replace_names:
@@ -1149,6 +1164,26 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             else:
                 stop_remaining_tasks("air")
         if not extraction_state["failed"]:
+            if hanseg_audit is not None:
+                seg = segmentation.GetSegmentation()
+                present = {seg.GetNthSegment(i).GetName() for i in range(seg.GetNumberOfSegments())}
+
+                def read_current(name):
+                    sid = seg.GetSegmentIdBySegmentName(name)
+                    return slicer.util.arrayFromSegmentBinaryLabelmap(segmentation, sid, volume).astype(bool)
+
+                def put_prediction(name, mask):
+                    sid = seg.GetSegmentIdBySegmentName(name)
+                    if sid:
+                        slicer.util.updateSegmentBinaryLabelmapFromArray(
+                            mask.astype(np.uint8), segmentation, sid, volume)
+                    elif not _add_final_segment(name, mask, SEGMENT_COLORS[name]):
+                        raise RuntimeError("Could not create HaN-Seg segment " + name)
+
+                hanseg.integrate(hanseg_labels, hanseg_audit, read_current, put_prediction,
+                                 present, protected_names, solid_body_mask,
+                                 (ct <= AIR_MAX_HU) | final_body, updateProgress)
+                del hanseg_labels
             _cleanup_orphan_segment_hierarchy_items(slicer)
             finalization_started = time.monotonic()
             body_only_checkpoint = (
@@ -1184,6 +1219,12 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         expected,
                         slicer.util.arrayFromSegmentBinaryLabelmap(segmentation, current_id, volume)):
                         raise RuntimeError("Protected manual segment changed: %s. Previous results will be restored." % name)
+            if hanseg_audit is not None:
+                classes = json.loads(segmentation.GetAttribute("SolidBody.VoxelPartitionAudit"))["classes"]
+                for name, action in hanseg_audit["actions"].items():
+                    if action == "predicted" and not classes.get(name, {}).get("voxels"):
+                        hanseg_audit["warnings"].append(name + " empty after ownership")
+                segmentation.SetAttribute("SolidBody.HaNSegReview", json.dumps(hanseg_audit, sort_keys=True))
             # Add empty segments after ownership checks, without allocating full CT masks.
             if "tissues" in run_tasks:
                 segments = segmentation.GetSegmentation()
@@ -1261,10 +1302,17 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 completion_message += "\nStopped before %s; remaining selected tasks were not run." % stopped_before.title()
             completion_message += ("\nExclusive voxel ownership verified; no Body was generated." if without_body
                                    else "\nThe preserved shell and exclusive voxel ownership were verified.")
+            if hanseg_audit is not None:
+                completion_message += "\nHaN-Seg CT drafts require review, including left/right orientation."
+                if hanseg_audit["warnings"]:
+                    completion_message += "\nCheck: " + ", ".join(hanseg_audit["warnings"])
             transaction_success = True
             slicer.util.infoDisplay(completion_message, "Segmentation Pipeline Complete")
 
     finally:
+        if HANSEG_CT and not transaction_success and existing_segmentation is None and segmentation is not None:
+            # Never leave an unverified new result available to export.
+            slicer.mrmlScene.RemoveNode(segmentation)
         if rollback_node is not None and not transaction_success:
             existing_segmentation.Copy(rollback_node)
             existing_segmentation.SetAndObserveDisplayNodeID(rollback_display_id)

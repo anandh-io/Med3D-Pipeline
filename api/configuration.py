@@ -56,6 +56,7 @@ _DEFINITIONS = {
     "AIR_OPENING_CLOSE_MM": ("number", "air", "Optional closing radius in mm when extra Air padding is enabled.", {}),
     "AIR_MIN_ISLAND_VOXELS": ("integer", "air", "Filter small connected regions in the combined airway while keeping each nonempty class. Zero disables the airway-specific filter.", {"minimum": 0}),
     "MIN_ISLAND_VOXELS": ("integer", "ownership", "Minimum island size for non-exempt segments. The last component is protected. Glands, named vessels, optic nerves and oesophagus are exempt. Zero disables this filter.", {"minimum": 0}),
+    "HANSEG_CT": ("boolean", "inference", "Use the isolated non-commercial HaN-Seg CT model during Tissues. Requires local setup and contour review.", {}),
     "TS_CPU_ONLY": ("boolean", "inference", "CPU-only flag for total inference; does not control specialists or AI body.", {}),
     "SEGMENTATION_NAME": ("string", "output", "Local output segmentation name prefix, not a filesystem path.", {}),
     "VOXEL_CLASS_PRIORITY": ("array", "ownership", "Every defined class exactly once, with Body first and Air last.", {"items": {"type": "string", "enum": _DEFAULTS["VOXEL_CLASS_PRIORITY"]}, "uniqueItems": True, "minItems": len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]), "maxItems": len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]), "prefixItems": [{"const": "Body"}] + [{} for _ in range(len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]) - 2)] + [{"const": "Air"}]}),
@@ -91,6 +92,9 @@ def backend_defaults():
 
 
 def configuration_hash(configuration):
+    # Disabled HaN-Seg must not change the resume key for existing configurations.
+    if configuration.get("HANSEG_CT") is False:
+        configuration = {key: value for key, value in configuration.items() if key != "HANSEG_CT"}
     return hashlib.sha256(json.dumps(configuration, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("utf-8")).hexdigest()
 
 

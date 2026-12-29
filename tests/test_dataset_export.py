@@ -65,6 +65,24 @@ class DatasetExportTests(unittest.TestCase):
     def export(self, patient="HN_001", **kwargs):
         return export_dataset(self.root, patient, self.volume, self.segmentation, **kwargs)
 
+    def test_hanseg_export_and_legacy_isolation(self):
+        from api.dataset_export import HANSEG_CLASSES, MANUAL_CLASSES, validate_mapping
+        self.names.extend((*MANUAL_CLASSES, *HANSEG_CLASSES, "EyeLens_L", "vertebrae_C2"))
+        self.export()
+        _, dataset, paths = dataset_paths(self.root, "HN_001")
+        mapping = validate_mapping(json.loads((dataset / "dataset.json").read_text()))
+        self.assertEqual(mapping["Air"], 1)
+        self.assertEqual(mapping["Cochlea_L"], 29)
+        self.assertEqual(mapping["Cavity_Oral"], 38)
+        self.assertGreater(mapping["EyeLens_L"], 38)
+        label = self.nib.load(paths[1]).get_fdata().transpose(2, 1, 0)
+        for name in self.names:
+            self.assertEqual(label.flat[self.names.index(name)], mapping[name])
+        self.export("HN_002")
+        self.names = list(DATASET_CLASSES)
+        with self.assertRaisesRegex(ValueError, "HaN-Seg mapping"):
+            self.export("HN_003")
+
     def test_neck_structures_have_distinct_training_ids(self):
         result = self.export()
         _, dataset, paths = dataset_paths(self.root, "HN_001")

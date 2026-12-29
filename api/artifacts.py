@@ -10,7 +10,7 @@ from .configuration import configuration_hash, resolve_configuration
 ROOT = Path(__file__).resolve().parents[1]
 PIPELINE_MODULES = (
     "config", "slicer_support", "progress", "parallel", "air_fat", "partition",
-    "ts_worker", "totalsegmentator", "moose", "body", "bone", "task_selection", "rtstruct", "pipeline",
+    "hanseg", "ts_worker", "totalsegmentator", "moose", "body", "bone", "task_selection", "rtstruct", "pipeline",
 )
 PUBLIC_PARAMETERS = ("outer_body", "target", "speed", "higher_order_resampling")
 CT_MODULES = {"original": ("slicer_support",), "2.5": ("slicer_support",),
@@ -21,6 +21,9 @@ CT_MODULES = {"original": ("slicer_support",), "2.5": ("slicer_support",),
 def module_sources(names):
     directory = ROOT / "solidbody_pipeline"
     sources = {name: (directory / (name + ".py")).read_text(encoding="utf-8") for name in names}
+    if "hanseg" in sources:
+        program = (directory / "hanseg_worker.py").read_text(encoding="utf-8")
+        sources["hanseg"] += "\n_WORKER_SOURCE = " + repr(program) + "\n"
     if "ts_worker" in sources:
         program = (directory / "ts_worker_main.py").read_text(encoding="utf-8")
         sources["ts_worker"] += "\n_WORKER_SOURCE = " + repr(program) + "\n"

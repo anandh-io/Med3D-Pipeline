@@ -407,6 +407,7 @@ class Panel(qt.QWidget):
                   "AIR_LENGTH_FROM_TOP_MM": "Air length (mm)",
                   "AIR_MAX_HU": "Air max HU", "AIR_OPENING_CLOSE_MM": "Air close (mm)",
                   "AIR_MIN_ISLAND_VOXELS": "Min air island", "MIN_ISLAND_VOXELS": "Common min island",
+                  "HANSEG_CT": "HaN-Seg CT (research)",
                   "TS_CPU_ONLY": "CPU only",
                   "outer_body": "Outer body", "higher_order_resampling": "Higher-order resampling"}
         choices = {"target": ["Original CT", "Original CT (2.5 alias)", "1 mm interpolated", "0.5 mm interpolated"],
@@ -523,7 +524,7 @@ class Panel(qt.QWidget):
         button_layout.setContentsMargins(0, 0, 0, 0)
         self.dependenciesButton = qt.QPushButton("Check deps")
         self.dependenciesButton.setFixedSize(130, 30)
-        self.dependenciesButton.toolTip = "Check Core library, Skeleton library and runtime dependencies"
+        self.dependenciesButton.toolTip = "Check Core, Skeleton and optional HaN-Seg CT dependencies"
         self.dependenciesButton.connect("clicked()", self.check_dependencies)
         button_layout.addWidget(self.dependenciesButton)
         for title, callback in [("Reset defaults", self.reset), ("Save…", self.save_configuration),
@@ -912,6 +913,66 @@ class Panel(qt.QWidget):
         """)
         qt.QTimer.singleShot(1800, self._set_reload_ready)
 
+    def _dependency_dialog(self, missing, ready, result):
+        import shutil
+        popup = qt.QDialog(self)
+        popup.setWindowTitle(DISPLAY_NAME + " — Dependencies")
+        popup.setMinimumWidth(460)
+        popup.setStyleSheet(UI_STYLE)
+        layout = qt.QVBoxLayout(popup)
+        layout.setContentsMargins(16, 14, 16, 14)
+        title = qt.QLabel("Dependency check")
+        title.setStyleSheet("font-size: 16px; font-weight: bold;")
+        layout.addWidget(title)
+        if missing:
+            layout.addWidget(qt.QLabel("Required packages or weights to install"))
+            details = qt.QLabel("\n".join("• " + item for item in missing))
+            details.setStyleSheet("background: palette(alternate-base); border-left: 3px solid #1976D2; padding: 8px;")
+            layout.addWidget(details)
+        else:
+            layout.addWidget(qt.QLabel("Required Slicer dependencies verified."))
+        summary = qt.QLabel(result)
+        summary.setTextFormat(qt.Qt.PlainText)
+        summary.wordWrap = True
+        summary.setStyleSheet("color: #2E7D32;" if ready else "color: #925500;")
+        layout.addWidget(summary)
+        if not ready:
+            include = qt.QCheckBox("Install or repair HaN-Seg CT (optional)")
+            include.checked = bool(self.fields["HANSEG_CT"].checked)
+            layout.addWidget(include)
+            cuda = qt.QCheckBox("Use NVIDIA GPU (CUDA 12.8)")
+            cuda.checked = bool(shutil.which("nvidia-smi")) and not self.fields["TS_CPU_ONLY"].checked and (
+                self.fields["BONE_TOTALSEG_DEVICE"].currentIndex == 0)
+            layout.addWidget(cuda)
+            info = qt.QLabel("Non-commercial research only (CC BY-NC 4.0). "
+                             "Downloads a private Python runtime, packages and weights. "
+                             "The GPU download is several GB. Leave GPU unchecked for CPU.")
+            info.wordWrap = True
+            layout.addWidget(info)
+        buttons = qt.QHBoxLayout()
+        buttons.addStretch(1)
+        if missing or not ready:
+            install = qt.QPushButton("Install")
+            install.setFixedSize(110, 30)
+            install.setStyleSheet("QPushButton { background: #1976D2; color: white; font-weight: bold; }")
+            install.connect("clicked()", popup.accept)
+            buttons.addWidget(install)
+            if not ready:
+                def update_options(selected):
+                    cuda.enabled = selected
+                    install.enabled = bool(missing) or selected
+                include.connect("toggled(bool)", update_options)
+                update_options(bool(include.checked))
+        close = qt.QPushButton("Close" if ready and not missing else "Cancel")
+        close.setFixedSize(110, 30)
+        close.connect("clicked()", popup.reject)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        if popup.exec_() != qt.QDialog.Accepted:
+            return None
+        requested = not ready and bool(include.checked)
+        return requested, requested and bool(cuda.checked)
+
     def check_dependencies(self):
         """Check model runtimes and install only missing dependencies."""
         # Runtime imports used by the bundled pipeline and both inference
@@ -958,64 +1019,13 @@ class Panel(qt.QWidget):
             if weights_missing:
                 missing.append("Skeleton model weights")
         except Exception:
-            # If the package is unavailable, the package itself is already in
-            # the missing list and will be installed first.
+            # Keep a broken MOOSE import visible even when package metadata exists.
             weights_missing = True
-        if not missing:
-            dialog = qt.QDialog(self)
-            dialog.setWindowTitle(DISPLAY_NAME + " — Dependencies")
-            dialog.setMinimumWidth(430)
-            dialog.setStyleSheet(UI_STYLE)
-            layout = qt.QVBoxLayout(dialog)
-            layout.setContentsMargins(16, 14, 16, 14)
-            title = qt.QLabel("Dependencies verified")
-            title.setStyleSheet("font-size: 16px; font-weight: bold;")
-            layout.addWidget(title)
-            summary = qt.QLabel("All required Med3D Pipeline dependencies are installed and compatible.")
-            summary.wordWrap = True
-            layout.addWidget(summary)
-            verified = qt.QLabel("No installation is required.")
-            verified.setStyleSheet("color: #2E7D32; padding: 6px 2px;")
-            layout.addWidget(verified)
-            close_button = qt.QPushButton("Close")
-            close_button.setFixedHeight(28)
-            close_button.connect("clicked()", dialog.close)
-            layout.addWidget(close_button, 0, qt.Qt.AlignRight)
-            dialog.exec_()
-            self.status.text = "Dependencies verified."
-            return
-        popup = qt.QDialog(self)
-        popup.setWindowTitle(DISPLAY_NAME + " — Dependencies")
-        popup.setMinimumWidth(460)
-        popup.setStyleSheet(UI_STYLE)
-        popup_layout = qt.QVBoxLayout(popup)
-        popup_layout.setContentsMargins(16, 14, 16, 14)
-        popup_title = qt.QLabel("Dependency check")
-        popup_title.setStyleSheet("font-size: 16px; font-weight: bold;")
-        popup_layout.addWidget(popup_title)
-        popup_layout.addWidget(qt.QLabel("The following packages need to be installed or updated:"))
-        details = ["• " + item for item in missing]
-        dependency_list = qt.QLabel("\n".join(details))
-        dependency_list.setStyleSheet("background: palette(alternate-base); border-left: 3px solid #1976D2; padding: 8px;")
-        dependency_list.wordWrap = True
-        popup_layout.addWidget(dependency_list)
-        action_row = qt.QHBoxLayout()
-        action_row.addStretch(1)
-        install_button = qt.QPushButton("Install")
-        install_button.setFixedSize(110, 30)
-        install_button.setStyleSheet("QPushButton { background: #1976D2; color: white; font-weight: bold; border: none; border-radius: 6px; } QPushButton:hover { background: #1565C0; }")
-        cancel_button = qt.QPushButton("Cancel")
-        cancel_button.setFixedSize(110, 30)
-        action_row.addWidget(install_button)
-        action_row.addWidget(cancel_button)
-        popup_layout.addLayout(action_row)
-        install_button.connect("clicked()", popup.accept)
-        cancel_button.connect("clicked()", popup.reject)
-        if popup.exec_() != qt.QDialog.Accepted:
-            return
+            if "moosez==3.2.2" not in install_specs:
+                missing.append("Skeleton model weights (verification failed)")
         self.dependenciesButton.enabled = False
         progress = qt.QDialog(self)
-        progress.setWindowTitle(DISPLAY_NAME + " — Installing dependencies")
+        progress.setWindowTitle(DISPLAY_NAME + " — Checking dependencies")
         progress.setMinimumWidth(430)
         progress.setWindowModality(qt.Qt.ApplicationModal)
         progress.setStyleSheet(UI_STYLE)
@@ -1023,18 +1033,19 @@ class Panel(qt.QWidget):
             progress.setWindowIcon(self.host.popup_icon())
         progress_layout = qt.QVBoxLayout(progress)
         progress_layout.setContentsMargins(16, 14, 16, 14)
-        progress_title = qt.QLabel("Installing dependencies")
+        progress_title = qt.QLabel("Checking dependencies")
         progress_title.setStyleSheet("font-size: 16px; font-weight: bold;")
         progress_layout.addWidget(progress_title)
-        progress_label = qt.QLabel("Preparing dependency installation…")
+        progress_label = qt.QLabel("Checking local packages and model weights…")
         progress_label.wordWrap = True
+        progress_label.setTextFormat(qt.Qt.PlainText)
         progress_layout.addWidget(progress_label)
         progress_bar = qt.QProgressBar()
         progress_bar.setRange(0, 0)
         progress_layout.addWidget(progress_bar)
         progress.show()
         try:
-            self.status.text = "Installing missing dependencies…"
+            self.status.text = "Checking dependencies…"
             slicer.app.processEvents()
             python_slicer = Path(slicer.app.slicerHome) / "bin" / (
                 "PythonSlicer.exe" if sys.platform == "win32" else "PythonSlicer")
@@ -1056,7 +1067,8 @@ class Panel(qt.QWidget):
                 def collect(final=False):
                     nonlocal pending
                     chunk = process.readAll()
-                    raw = chunk.data() if hasattr(chunk, "data") else bytes(chunk)
+                    data = getattr(chunk, "data", chunk)
+                    raw = data() if callable(data) else data
                     pending += raw if isinstance(raw, str) else bytes(raw).decode("utf-8", "replace")
                     lines = pending.split("\n")
                     pending = lines.pop()
@@ -1082,9 +1094,44 @@ class Panel(qt.QWidget):
                     if code != 0 or process.exitStatus() != qt.QProcess.NormalExit:
                         details = "\n".join(tail) or process.errorString()
                         raise RuntimeError(f"{label} failed with exit code {code}.\n\n{details}")
+                    return tail[-1] if tail else ""
                 finally:
                     process.deleteLater()
 
+            def hanseg_command(*options):
+                # The workstation only needs the installed extension. Both scripts
+                # come from the same API revision as the pipeline configuration.
+                with _ui_tempfile.TemporaryDirectory(prefix="med3d-hanseg-setup-") as folder:
+                    setup = Path(folder) / "setup_hanseg.py"
+                    setup.write_text(HANSEG_SETUP, encoding="utf-8")
+                    (setup.parent / "hanseg_worker.py").write_text(HANSEG_WORKER, encoding="utf-8")
+                    label = "Checking HaN-Seg CT" if "--check" in options else "Installing HaN-Seg CT"
+                    message = run_installer(label, ["-B", "-u", str(setup), "--slicer", *options])
+                    if "--check" in options and not message.startswith("HaN-Seg CT ready"):
+                        raise RuntimeError("The HaN-Seg check did not return a valid result.")
+                    return message
+
+            root = Path.home() / ".med3d" / "hanseg-2.9.2"
+            ready = False
+            result = "HaN-Seg CT is not installed."
+            if (root / "pyvenv.cfg").is_file():
+                try:
+                    result = hanseg_command("--check")
+                    ready = True
+                except RuntimeError as exc:
+                    result = "HaN-Seg CT needs repair. " + str(exc).splitlines()[-1][:220]
+            progress.hide()
+            self.status.text = "Dependency check complete."
+            selection = self._dependency_dialog(missing, ready, result)
+            if selection is None:
+                return
+            install_hanseg, cuda = selection
+            progress.setWindowTitle(DISPLAY_NAME + " — Installing dependencies")
+            progress_title.text = "Installing dependencies"
+            progress_label.text = "Preparing installation…"
+            self.status.text = "Installing dependencies…"
+            progress.show()
+            slicer.app.processEvents()
             if install_specs:
                 pip_options = ["--disable-pip-version-check", "--no-input"]
                 with _ui_tempfile.TemporaryDirectory(prefix="med3d-pip-plan-") as plan_dir:
@@ -1106,18 +1153,24 @@ class Panel(qt.QWidget):
                         # the excluded visualization dependencies transitively.
                         run_installer("Installing Python packages",
                                       ["-m", "pip", "install", "--no-deps"] + packages + pip_options)
-            if weights_missing:
+            if weights_missing and missing:
                 weight_code = (
                     "from moosez.models import Model; from moosez.system import OutputManager; "
                     "o=OutputManager(False,False); "
                     "[Model(n,o) for n in ['clin_ct_vertebrae','clin_ct_ribs']]"
                 )
                 run_installer("Downloading Skeleton model weights", ["-c", weight_code])
-            progress_label.text = "Installation completed. Verifying dependencies…"
-            slicer.app.processEvents()
-            qt.QMessageBox.information(self, DISPLAY_NAME, "Missing dependencies were installed successfully. Restart Slicer before Full Body segmentation.")
-            self.status.text = "Dependencies installed; restart Slicer."
+            messages = []
+            if missing:
+                messages.append("Slicer dependencies installed. Restart Slicer before full body segmentation.")
+            if install_hanseg:
+                hanseg_command(*(["--cuda"] if cuda else []))
+                messages.append(hanseg_command("--check"))
+            progress.hide()
+            self.status.text = " ".join(messages)
+            qt.QMessageBox.information(self, DISPLAY_NAME, "\n".join(messages))
         except Exception as error:
+            progress.hide()
             qt.QMessageBox.critical(self, DISPLAY_NAME, "Dependency installation failed:\n%s" % error)
             self.status.text = "Dependency installation failed."
         finally:
@@ -1501,6 +1554,8 @@ class Panel(qt.QWidget):
             if document.get("schema_version") != METADATA["schema_version"]:
                 raise ValueError("Settings use a different schema version")
             values = document["configuration"]
+            if isinstance(values, dict) and "HANSEG_CT" in fields:
+                values.setdefault("HANSEG_CT", False)
             if not isinstance(values, dict) or set(values) != set(fields):
                 raise ValueError("Settings fields do not match the current backend")
             for name, value in values.items():

@@ -869,7 +869,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 fill_gaps=fill_gaps, diagnostic_name=REMOVED_NAME, update=updateProgress,
                 air_minimum_size_voxels=AIR_MIN_ISLAND_VOXELS if fill_gaps or air_cleanup else 0,
                 minimum_island_voxels=MIN_ISLAND_VOXELS,
-                locked_names=protected_names,
+                locked_names=protected_names, log_timing=print,
             )
             segmentation.SetAttribute("SolidBody.VoxelPartitionAudit", json.dumps(report, sort_keys=True))
             segmentation.SetAttribute("SolidBody.VoxelPriority", json.dumps(VOXEL_CLASS_PRIORITY))

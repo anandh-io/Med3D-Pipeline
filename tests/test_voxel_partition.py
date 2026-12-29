@@ -104,6 +104,93 @@ class VoxelPartitionTests(unittest.TestCase):
         for name in ("Bone", "Brain", "Air", "CS", "Other"):
             self.assertFalse((self.masks[name] & self.skin).any())
 
+    def test_unchanged_masks_skip_writes_but_are_audited(self):
+        from collections import Counter
+        from unittest.mock import patch
+        from solidbody_pipeline import partition
+
+        original = self.run_partition()
+        writes, reads, logs = [], Counter(), []
+        def read(name):
+            reads[name] += 1
+            return self.masks[name].astype(self.np.uint8)
+
+        with patch.object(partition, "remove_small_components",
+                          wraps=partition.remove_small_components) as cleanup:
+            report = self.partition(read, lambda name, mask: writes.append(name),
+                                    list(self.masks), self.priority, self.interior, self.skin,
+                                    log_timing=logs.append)
+        self.assertEqual(report["classes"]["CS"]["voxels"], 0)
+        self.assertEqual(report["effective_priority"], original["effective_priority"])
+        self.assertEqual(writes, [])
+        self.assertTrue(all(reads[name] >= 2 for name in self.masks))
+        self.assertTrue(all(args[0].any() for args, kwargs in cleanup.call_args_list))
+        self.assertIn("readback audit=", logs[0])
+        self.assertIn("empty masks skipped=1", logs[1])
+        self.assertIn("identical writes skipped=5", logs[1])
+
+    def test_skip_does_not_hide_changes_from_writing_another_segment(self):
+        def store(name, mask):
+            self.masks[name] = mask.copy()
+            if name == "Brain":
+                self.masks["Bone"][:] = False
+        with self.assertRaisesRegex(RuntimeError, "changed during storage: Bone"):
+            self.run_partition(fill=False, writer=store)
+
+    def test_air_trachea_compare_against_separate_originals(self):
+        self.priority.append("Trachea")
+        self.masks["Trachea"] = self.masks["Air"].copy()
+        self.masks["Air"][1, 1, 2] = True
+        writes = []
+        def store(name, mask):
+            writes.append(name)
+            self.masks[name] = mask.copy()
+        self.run_partition(fill=False, writer=store)
+        self.assertIn("Air", writes)
+        self.assertNotIn("Trachea", writes)
+        self.assertTrue(self.masks["Air"][1, 1, 2])
+        self.assertFalse(self.masks["Air"][1, 1, 1])
+        self.assertTrue(self.masks["Trachea"][1, 1, 1])
+        self.masks["Air"][:] = False
+        writes.clear()
+        self.run_partition(fill=False, writer=store)
+        self.assertFalse(writes)
+        self.assertTrue(self.masks["Trachea"][1, 1, 1])
+
+    def test_protected_snapshots_are_bounded_and_readback_is_live(self):
+        from collections import Counter
+        from unittest.mock import patch
+        from solidbody_pipeline import partition
+
+        self.masks["CS"][:] = False
+        self.masks["CS"][3, 3, 3] = True
+        def run(budget):
+            reads = Counter()
+            def read(name):
+                reads[name] += 1
+                return self.masks[name]
+            with patch.object(partition, "_PROTECTED_MASK_BUDGET", budget):
+                self.partition(read, self.masks.__setitem__, list(self.masks), self.priority,
+                               self.interior, self.skin, fill_gaps=False, locked_names=["CS"])
+            return reads["CS"]
+
+        self.assertEqual(run(1024), 3)  # Preflight, full audit, protected fingerprint.
+        self.assertGreater(run(0), 3)
+        self.masks["Bone"][3, 3, 3] = True
+        for budget in (1024, 0):
+            with self.assertRaisesRegex(RuntimeError, "conflicts with protected CS"):
+                run(budget)
+
+    def test_protected_change_after_preflight_fails_readback(self):
+        self.masks["CS"][:] = False
+        self.masks["CS"][3, 3, 3] = True
+        def store(name, mask):
+            self.masks[name] = mask.copy()
+            self.masks["CS"][:] = False
+        with self.assertRaisesRegex(RuntimeError, "Protected segment changed during processing: CS"):
+            self.partition(self.masks.get, store, list(self.masks), self.priority, self.interior,
+                           self.skin, fill_gaps=False, locked_names=["CS"])
+
     def test_rerun_is_idempotent(self):
         self.run_partition()
         before = {name: mask.copy() for name, mask in self.masks.items()}

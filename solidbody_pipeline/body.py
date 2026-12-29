@@ -5,6 +5,8 @@ from scipy import ndimage as ndi
 import base64
 import zlib
 
+from .parallel import ordered_map
+
 
 def build_external_body_envelope(mask, spacing_xyz, close_radius_mm, update=None):
     """Seal narrow entrances before filling, so skin does not follow airways.
@@ -24,9 +26,10 @@ def build_external_body_envelope(mask, spacing_xyz, close_radius_mm, update=None
         extent = np.ceil(close_radius_mm / plane_spacing).astype(int)
         padding = tuple((int(n) + 1, int(n) + 1) for n in extent)
         slices = np.moveaxis(envelope, axis, 0)
-        for index, plane in enumerate(slices):
+        def seal(index):
+            plane = slices[index]
             if not plane.any():
-                continue
+                return
             padded = np.pad(plane, padding)
             # Physical-radius closing with plane-sized distance buffers; avoid
             # large 3D kernels or whole-volume float distance maps at 0.5 mm.
@@ -38,6 +41,11 @@ def build_external_body_envelope(mask, spacing_xyz, close_radius_mm, update=None
                 padding[0][0]:padding[0][0] + plane.shape[0],
                 padding[1][0]:padding[1][0] + plane.shape[1],
             ]
+
+        # Planes within an axis are disjoint. Finish the whole axis before
+        # changing orientation, and keep all Qt callbacks on the main thread.
+        scratch = 64 * int(np.prod(np.asarray(slices.shape[1:]) + 2 * (extent + 1)))
+        for index, _ in enumerate(ordered_map(seal, range(len(slices)), limit=6, scratch_bytes=scratch)):
             if update and (index % 20 == 0 or index == len(slices) - 1):
                 update("Sealing external body envelope: %s slice %d/%d..." % (title, index + 1, len(slices)))
     return ndi.binary_fill_holes(envelope)
@@ -51,9 +59,11 @@ def trim_exterior_air(envelope, ct):
     # Only follow low-HU voxels reachable from the outside in this axial
     # plane. Bound the search so an open nostril cannot drain a whole airway.
     # The CT intensity limit is independent of editable Air task settings.
-    for k, plane in enumerate(envelope):
-        outside = ndi.binary_dilation(~plane, mask=ct[k] <= -150, iterations=3)
-        fitted[k] = ~outside
+    def trim(k):
+        return ~ndi.binary_dilation(~envelope[k], mask=ct[k] <= -150, iterations=3)
+
+    for k, plane in enumerate(ordered_map(trim, range(len(envelope)), limit=6)):
+        fitted[k] = plane
     # Remove fragments disconnected by trimming before the layer is extracted.
     fitted, count = largest_island(fitted)
     if not count:
@@ -273,16 +283,15 @@ def largest_island(mask):
 def fill_axial_holes(mask):
     """Fill holes independently on each axial slice."""
     filled = np.empty(mask.shape, dtype=bool)
-    for slice_index in range(mask.shape[0]):
-        filled[slice_index] = ndi.binary_fill_holes(mask[slice_index])
+    for index, plane in enumerate(ordered_map(ndi.binary_fill_holes, mask, limit=6)):
+        filled[index] = plane
     return filled
 
 
 def fill_auto_v2_body(mask):
     """Fill enclosed acquired-slice cavities without morphological closing."""
     filled = largest_auto_v2_island(mask)
-    for k in range(filled.shape[0]):
-        filled[k] = ndi.binary_fill_holes(filled[k])
+    filled = fill_axial_holes(filled)
     filled = ndi.binary_fill_holes(filled)
     return largest_auto_v2_island(filled)
 

@@ -11,7 +11,7 @@ class ResamplingOptionTests(unittest.TestCase):
         self.tree = ast.parse(path.read_text(encoding="utf-8"))
 
     def test_cli_flags_match_requested_resampling_and_quality(self):
-        function = next(n for n in self.tree.body if isinstance(n, ast.FunctionDef) and n.name == "_run_cli_task")
+        function = next(n for n in self.tree.body if isinstance(n, ast.FunctionDef) and n.name == "_task_command")
         statements = []
         for node in function.body:
             if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "command" for t in node.targets):

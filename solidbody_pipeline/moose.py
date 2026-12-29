@@ -13,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .ts_worker import cuda_available
+
 
 VERTEBRA_LABELS = {
     1: "vertebrae_C1", 2: "vertebrae_C2", 3: "vertebrae_C3",
@@ -167,10 +169,10 @@ def run_moose_tasks(slicer, volume, ct, update_progress, device="gpu"):
     output_root.mkdir()
     try:
         print("MOOSE audit: work=%s" % work, flush=True)
-        print("MOOSE audit: accelerator=%s; models=%s" % (device, ["clin_ct_vertebrae", "clin_ct_ribs"]), flush=True)
+        accelerator = "cuda" if str(device).lower() != "cpu" and cuda_available() else "cpu"
+        print("MOOSE audit: accelerator=%s; models=%s" % (accelerator, ["clin_ct_vertebrae", "clin_ct_ribs"]), flush=True)
         if not slicer.util.saveNode(volume, str(input_path)):
             raise RuntimeError("Could not export the selected CT for MOOSE.")
-        accelerator = "cuda" if str(device).lower() != "cpu" else "cpu"
         models = ["clin_ct_vertebrae", "clin_ct_ribs"]
         update_progress("Running Skeleton library vertebrae and rib models...")
         slicer.app.processEvents()

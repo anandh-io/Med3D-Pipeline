@@ -18,23 +18,37 @@ CT volumes, segmentations, TotalSegmentator/MOOSE execution, temporary files,
 and the resulting MRML scene remain on the workstation. The API supplies code
 and configuration; normal processing does not upload the CT volume.
 
-## Local inference worker
+## Local parallel processing
 
-Slicer starts a local Python worker on the first TotalSegmentator task.
-Subsequent tasks and runs use that process while it is active. Each task
-runs fresh inference in its own temporary output directory. Only the CT
-export is shared within one pipeline run. MOOSE runs separately.
+The pipeline uses up to two local TotalSegmentator workers for the general,
+craniofacial, head and neck vessel, and gland tasks. They share the current
+run's CT export. Each job has a fresh output folder. Slicer validates geometry
+and labels and imports results in the original order. MOOSE and the optional
+brainstem task run separately. Final voxel priority and ownership stay serial.
 
-With TotalSegmentator 2.18.0 and nnUNet 2.8.1, the worker can keep up to
-3 GiB of model tensors in system memory when space allows. It checks the
-model files and folds before reuse and releases GPU allocations between
-tasks. Other versions reuse the process and load their models normally.
-The Slicer log shows the worker process ID, task duration and model counts.
+Two workers require CUDA, TotalSegmentator 2.18.0, and enough CPU capacity.
+Without CUDA, the pipeline requests CPU inference and runs one model task
+at a time. The separate MOOSE process also selects CPU when CUDA is absent.
+If a parallel task reports GPU memory exhaustion, the other task can finish.
+The pipeline keeps completed results for this run, discards partial outputs
+and retries unfinished jobs one at a time. Other model errors remain visible.
 
-The worker stops after five idle minutes or when Slicer closes. A failed
-or cancelled inference stops the worker. The next request starts a new one.
-For troubleshooting, set `MED3D_TS_WORKER=0` before starting Slicer to use
-the previous one-process-per-task mode.
+On a 24-core workstation, Med3D budgets 20 CPU threads for the work it
+schedules. Smaller machines use lower limits. The maximums per stage are
+8 for resampling, 4 for file saving, 8 for independent air slices and label
+masks, and 6 for independent cleanup operations. A single multilabel output
+is a single file. The underlying libraries can use fewer workers or start
+their own internal threads. The budget is not a system-wide OS thread limit.
+
+With TotalSegmentator 2.18.0 and nnUNet 2.8.1, each worker can retain up
+to 3 GiB of CPU model tensors when memory allows. No CT predictions carry
+over to another run. Workers stop on cancellation, Slicer exit or five
+minutes of inactivity. Look for the worker process IDs in the Slicer log.
+
+To troubleshoot, set one of these environment variables before starting Slicer.
+
+- `MED3D_GPU_WORKERS=1` runs tasks serially with a persistent worker.
+- `MED3D_TS_WORKER=0` uses the original one-process-per-task CLI path.
 
 ## What it does
 

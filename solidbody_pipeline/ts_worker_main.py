@@ -83,6 +83,35 @@ def _install_model_pool(stats):
     stats["pool"] = True
 
 
+def _protect_shared_files():
+    # TotalSegmentator writes config.json with a read/modify/write, and two
+    # different specialists can download the same localization model.
+    from filelock import FileLock
+    from totalsegmentator import config, libs, python_api
+    home = config.get_totalseg_dir()
+    home.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(str(home / "med3d-worker.lock"))
+
+    def guarded(fn):
+        @functools.wraps(fn)
+        def call(*args, **kwargs):
+            with lock:
+                return fn(*args, **kwargs)
+        return call
+
+    for module, names in ((config, ("setup_totalseg", "get_config_key", "set_config_key",
+                                   "increase_prediction_counter", "get_config", "has_valid_license_offline")),
+                          (libs, ("download_pretrained_weights",))):
+        for name in names:
+            original = getattr(module, name, None)
+            if original is None:
+                continue
+            wrapped = guarded(original)
+            setattr(module, name, wrapped)
+            if getattr(python_api, name, None) is original:
+                setattr(python_api, name, wrapped)
+
+
 def _execute(request, stats):
     start = time.monotonic()
     stats.update(loaded=0, reused=0)
@@ -93,8 +122,17 @@ def _execute(request, stats):
         from totalsegmentator.bin.TotalSegmentator import main
         if "pool" not in stats:
             stats["pool"] = False
+            if importlib.metadata.version("TotalSegmentator") == "2.18.0":
+                _protect_shared_files()
             _install_model_pool(stats)
-        main()
+        # Keep resampling arrays in process. Joblib's process backend can
+        # duplicate CTs and uses extra temporary memmaps on Windows.
+        if "--nr_thr_resamp" in sys.argv:
+            from joblib import parallel_backend
+            with parallel_backend("threading", n_jobs=int(sys.argv[sys.argv.index("--nr_thr_resamp") + 1])):
+                main()
+        else:
+            main()
         code = 0
     except SystemExit as exc:
         code = exc.code if isinstance(exc.code, int) else 1

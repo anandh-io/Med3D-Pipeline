@@ -13,8 +13,15 @@ from .config import (
     segment_color,
     TOTAL_INDIVIDUAL_LABELS,
 )
-from .totalsegmentator import prediction_items, prediction_mask, release_prediction, run_total_task
+from .totalsegmentator import prediction_items, prediction_mask, prediction_masks, release_prediction, run_total_task
 from .moose import run_moose_tasks
+
+
+SPECIALIST_TASKS = (
+    "craniofacial_structures",
+    "headneck_bones_vessels",
+    "head_glands_cavities",
+)
 
 
 def create_bone_from_totalsegmentator(
@@ -25,7 +32,7 @@ def create_bone_from_totalsegmentator(
     update_progress,
     progress_label,
     add_final_segment,
-    higher_order_resampling=False, run_dir=None,
+    higher_order_resampling=False, run_dir=None, queue=None,
 ):
     """Create the requested bone, gland, vessel, cartilage and eye labels."""
     update_progress()
@@ -159,11 +166,6 @@ def create_bone_from_totalsegmentator(
     eye_labels_found = set()
     parotid_labels_found = set()
     jugular_labels_found = set()
-    task_names = (
-        "craniofacial_structures",
-        "headneck_bones_vessels",
-        "head_glands_cavities",
-    )
     labels_to_import = {
         "craniofacial_structures": sorted(craniofacial_only),
         "headneck_bones_vessels": sorted(
@@ -192,7 +194,7 @@ def create_bone_from_totalsegmentator(
         "head_glands_cavities": {"eye_left", "eye_right", "optic_nerve_left", "optic_nerve_right"}
         | {"parotid_gland_left", "parotid_gland_right"},
     }
-    for task_name in task_names:
+    for task_name in SPECIALIST_TASKS:
         update_progress("Preparing anatomical task %s..." % task_name)
         slicer.app.processEvents()
         getattr(update_progress, "check_cancelled", lambda: None)()
@@ -205,7 +207,7 @@ def create_bone_from_totalsegmentator(
             "normal",
             BONE_TOTALSEG_DEVICE == "cpu",
             higher_order_resampling=higher_order_resampling,
-            required_nonzero_labels=required_nonzero[task_name], run_dir=run_dir,
+            required_nonzero_labels=required_nonzero[task_name], run_dir=run_dir, queue=queue,
         )
         try:
             from totalsegmentator.map_to_binary import class_map
@@ -220,6 +222,7 @@ def create_bone_from_totalsegmentator(
                     "current SolidBody mapping does not include them: %s."
                     % (task_name, ", ".join(omitted_labels))
                 )
+            selected = {}
             for source_id, source_name in prediction_items(task_segmentation):
                 candidates = (source_id, source_name)
                 label_name = next(
@@ -252,7 +255,9 @@ def create_bone_from_totalsegmentator(
                     continue
                 if task_name == "craniofacial_structures" and label_name in craniofacial_only:
                     craniofacial_present.add(label_name)
-                label_mask = prediction_mask(slicer, volume, task_segmentation, source_id)
+                selected[source_id] = (label_name, parotid_label_side)
+            for source_id, label_mask in prediction_masks(slicer, volume, task_segmentation, list(selected)):
+                label_name, parotid_label_side = selected[source_id]
                 if label_mask.shape != ct.shape:
                     raise RuntimeError(
                         "TotalSegmentator label geometry does not match %s: %s"

@@ -2,38 +2,27 @@
 
 import numpy as np
 from scipy import ndimage as ndi
-from concurrent.futures import ThreadPoolExecutor
+from .parallel import ordered_map
 
 
 def _fill_holes_per_slice(volume, closing_kernel=None):
-    """Run independent 2-D morphology slices with bounded parallelism.
-
-    The operation is pure NumPy/SciPy and each slice is independent.  Keep the
-    worker count deliberately small: this avoids competing with TotalSegmentator
-    and avoids allocating one full-volume copy per worker.
-    """
-    def process(slice_mask):
+    def process(index, slice_mask):
         if closing_kernel is not None:
             slice_mask = ndi.binary_closing(slice_mask, structure=closing_kernel)
         return ndi.binary_fill_holes(slice_mask)
 
-    workers = min(2, max(1, int(volume.shape[0])))
-    if workers == 1:
-        return np.stack([process(slice_mask) for slice_mask in volume], axis=0)
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="Med3DPipeline-Air") as pool:
-        return np.stack(list(pool.map(process, volume)), axis=0)
+    return _parallel_slices(volume, process)
 
 
 def _parallel_slices(volume, process):
-    """Apply a pure slice function with the same bounded worker policy."""
-    workers = min(2, max(1, int(volume.shape[0])))
-    if workers == 1:
-        return np.stack([process(index, slice_mask) for index, slice_mask in enumerate(volume)], axis=0)
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="Med3DPipeline-Air") as pool:
-        return np.stack(
-            list(pool.map(lambda item: process(*item), enumerate(volume))),
-            axis=0,
-        )
+    """Process independent axial planes and keep their original order."""
+    def apply(index):
+        return process(index, volume[index])
+
+    result = np.empty(volume.shape, dtype=bool)
+    for index, plane in enumerate(ordered_map(apply, range(len(volume)))):
+        result[index] = plane
+    return result
 
 
 def remove_small_components(mask, minimum_voxels, trachea_mask=None):
@@ -63,7 +52,15 @@ def remove_small_components(mask, minimum_voxels, trachea_mask=None):
                 keep[1 + counts[1:].argmax()] = True
 
     removed = ~keep[1:]
-    return keep[labels], int(removed.sum()), int(sizes[1:][removed].sum())
+    # Connectivity and survivor decisions are global. Only their application
+    # to independent slabs can run concurrently without splitting islands.
+    cleaned = np.empty_like(mask, dtype=bool)
+    def filter_slab(start):
+        cleaned[start:start + 8] = keep[labels[start:start + 8]]
+
+    for _ in ordered_map(filter_slab, range(0, len(mask), 8), limit=6):
+        pass
+    return cleaned, int(removed.sum()), int(sizes[1:][removed].sum())
 
 
 def remove_small_air_islands(air_mask, minimum_voxels, trachea_mask=None):
@@ -146,8 +143,9 @@ def create_air_mask(
         ijk_to_ras.GetElement(2, 0) * i_grid
         + ijk_to_ras.GetElement(2, 1) * j_grid
     )
+    z_step, z_origin = ijk_to_ras.GetElement(2, 2), ijk_to_ras.GetElement(2, 3)
     def clip_to_height(slice_index, slice_mask):
-        slice_z = z_row + ijk_to_ras.GetElement(2, 2) * slice_index + ijk_to_ras.GetElement(2, 3)
+        slice_z = z_row + z_step * slice_index + z_origin
         return slice_mask & (slice_z >= inferior_cutoff_z)
     air_mask = _parallel_slices(air_mask, clip_to_height)
 
@@ -200,13 +198,9 @@ def trim_lateral_air(air_mask, solid_body_mask, ijk_to_ras, margin_mm,
     ))
     i_grid = np.arange(air_mask.shape[2], dtype=np.float32)[None, :]
     j_grid = np.arange(air_mask.shape[1], dtype=np.float32)[:, None]
+    x_origin = ijk_to_ras.GetElement(0, 3)
     def corridor_slice(k, slice_mask):
-        x = (
-            ijk_to_ras.GetElement(0, 0) * i_grid
-            + ijk_to_ras.GetElement(0, 1) * j_grid
-            + ijk_to_ras.GetElement(0, 2) * k
-            + ijk_to_ras.GetElement(0, 3)
-        )
+        x = linear[0, 0] * i_grid + linear[0, 1] * j_grid + linear[0, 2] * k + x_origin
         return np.abs(x - center_x) <= float(max_seed_distance_mm)
     corridor = _parallel_slices(air_mask, corridor_slice)
     safe_air = trimmed & corridor

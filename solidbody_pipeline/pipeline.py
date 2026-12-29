@@ -34,6 +34,7 @@ from .config import (
     AUTO_V2_JOINT_SMOOTHING,
     AUTO_V2_DISPLAY_SMOOTHING,
     BONE_TOOL,
+    BONE_TOTALSEG_DEVICE,
     FAT_LABEL_NAME,
     GAUSSIAN_SIGMA_MM,
     SKIN_LAYER_VOXELS,
@@ -55,7 +56,8 @@ from .config import (
     VOXEL_CLASS_PRIORITY,
 )
 from .air_fat import create_air_mask, create_fat_mask, trim_lateral_air
-from .bone import create_bone_from_totalsegmentator
+from .bone import SPECIALIST_TASKS, create_bone_from_totalsegmentator
+from .ts_worker import GPUQueue
 from .moose import assert_moose_available
 from .body import (
     create_manual_outer_body,
@@ -78,7 +80,7 @@ from .slicer_support import (
     validate_original_ct,
 )
 from .totalsegmentator import (
-    group_total_label, prediction_items, prediction_mask, release_prediction, run_total_task,
+    group_total_label, prediction_items, prediction_mask, prediction_masks, release_prediction, run_total_task,
 )
 from .progress import elapsed_text, PipelineCancellation
 from .partition import partition_voxels, reconcile_support
@@ -883,14 +885,14 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             print("Voxel ownership audit: overlap=%d; unassigned=%d; outside=%d; final=%s."
                   % (report["overlap_voxels"], report["unassigned_voxels"], report["outside_voxels"], fill_gaps))
 
-        def add_totalsegmentator_labels():
+        def add_totalsegmentator_labels(queue):
             nonlocal pending_trachea_mask
             try:
                 updateProgress()
                 print("Starting internal-tissue extraction after body Hollow and largest-island steps...")
                 total_segmentation = run_total_task(
                     slicer, volume, "total", None, updateProgress,
-                    total_quality, TS_CPU_ONLY,
+                    total_quality, TS_CPU_ONLY, queue=queue,
                     higher_order_resampling=higher_order_resampling, run_dir=run_dir,
                 )
                 try:
@@ -905,7 +907,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         total_segmentation,
                         updateProgress,
                         progressLabel,
-                        _add_final_segment,
+                        _add_final_segment, queue=queue,
                         higher_order_resampling=higher_order_resampling, run_dir=run_dir,
                     )
                     if prediction_items(total_segmentation) != general_labels:
@@ -919,10 +921,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                             continue
                         updateProgress("Combining general tissue labels: %s..." % group_name)
                         group_mask = np.zeros(ct.shape, dtype=bool)
-                        for source_id, _ in general_labels:
-                            if group_total_label(source_id) != group_name:
-                                continue
-                            source_mask = prediction_mask(slicer, volume, total_segmentation, source_id)
+                        ids = [key for key, _ in general_labels if group_total_label(key) == group_name]
+                        for _, source_mask in prediction_masks(slicer, volume, total_segmentation, ids):
                             group_mask |= source_mask
                             del source_mask
                         if group_name == TRACHEA_LABEL_NAME:
@@ -933,12 +933,11 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         del group_mask
                     # Preserve selected TotalSegmentator structures as their
                     # own final segments instead of merging/discarding them.
-                    for source_id, _ in general_labels:
+                    ids = [key for key, _ in general_labels
+                           if group_total_label(key) in TOTAL_INDIVIDUAL_LABELS
+                           and group_total_label(key) not in MOOSE_EXCLUSIVE_LABELS]
+                    for source_id, source_mask in prediction_masks(slicer, volume, total_segmentation, ids):
                         individual_name = group_total_label(source_id)
-                        if (individual_name not in TOTAL_INDIVIDUAL_LABELS
-                                or individual_name in MOOSE_EXCLUSIVE_LABELS):
-                            continue
-                        source_mask = prediction_mask(slicer, volume, total_segmentation, source_id)
                         if np.any(source_mask):
                             _add_final_segment(individual_name, source_mask,
                                                SEGMENT_COLORS.get(individual_name, segment_color(individual_name)),
@@ -1137,7 +1136,11 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 old_id = seg.GetSegmentIdBySegmentName(name)
                 if old_id:
                     seg.RemoveSegment(old_id)
-            add_totalsegmentator_labels()
+            # These four models depend only on the validated CT. Keep the
+            # original consumption order and drain the queue before MOOSE.
+            with GPUQueue(("total", *SPECIALIST_TASKS), run_dir,
+                          enabled=not TS_CPU_ONLY and BONE_TOTALSEG_DEVICE == "gpu") as queue:
+                add_totalsegmentator_labels(queue)
         if not extraction_state["failed"] and "air" in run_tasks:
             if confirm_checkpoint(
                     "air",

@@ -15,12 +15,13 @@ import time
 import numpy as np
 
 from .progress import TaskLogProgress, stop_process_tree
-from .ts_worker import get_worker
+from .ts_worker import get_worker, cuda_available
+from .parallel import ordered_map, CPU_BUDGET
 from .config import AI_TITLE, CONFIGURATION_IDENTITY, TOTAL_INDIVIDUAL_LABELS
 
 
-_THREADS_RESAMPLE = 1
-_THREADS_SAVING = 1
+_THREADS_RESAMPLE = min(8, max(1, CPU_BUDGET // 2)) if os.getenv("MED3D_TS_WORKER") != "0" else 1
+_THREADS_SAVING = min(4, max(1, CPU_BUDGET // 2)) if os.getenv("MED3D_TS_WORKER") != "0" else 1
 _OPTIONAL_MISSING_LABELS = {"craniofacial_structures": {"teeth_upper", "teeth_lower"}}
 
 
@@ -102,6 +103,17 @@ def prediction_mask(slicer, volume, source, label):
     if isinstance(source, _MultilabelPrediction):
         return source.data == source.codes[label]
     return slicer.util.arrayFromSegmentBinaryLabelmap(source, label, volume).astype(bool)
+
+
+def prediction_masks(slicer, volume, source, ids):
+    """Only read immutable NumPy label maps in parallel. MRML stays on the GUI thread."""
+    if not isinstance(source, _MultilabelPrediction):
+        for key in ids:
+            yield key, prediction_mask(slicer, volume, source, key)
+        return
+    def extract(key):
+        return key, source.data == source.codes[key]
+    yield from ordered_map(extract, ids, scratch_bytes=source.data.size)
 
 
 def release_prediction(slicer, source):
@@ -289,17 +301,47 @@ def _execute_command(slicer, command, log_path, task_name, update_progress, work
             worker.close()
 
 
+def _task_command(python_slicer, total_segmentator, input_path, task_output_dir,
+                  task_name, quality, cpu, higher_order_resampling):
+    command = [
+        python_slicer,
+        total_segmentator,
+        "-i", input_path,
+        "-o", task_output_dir,
+        "--task", task_name,
+        "--nr_thr_resamp", str(_THREADS_RESAMPLE),
+        "--nr_thr_saving", str(_THREADS_SAVING),
+        "--device", "cpu" if cpu else "gpu",
+    ]
+    if quality == "fast":
+        command.append("--fast")
+    elif quality == "faster":
+        command.append("--fastest")
+    elif quality != "normal":
+        raise ValueError("Unsupported TotalSegmentator quality setting: %s" % quality)
+    if higher_order_resampling:
+        command.append("--higher_order_resampling")
+    multilabel = task_name in _MULTILABEL_TASKS
+    if multilabel:
+        command[command.index("-o") + 1] = os.path.join(task_output_dir, _MULTILABEL_FILE)
+        command.append("--ml")
+    return command
+
+
 def _run_cli_task(
     slicer, volume, task_name, quality, cpu, update_progress,
     task_output_dir, input_path, required_nonzero_labels=(),
-    higher_order_resampling=False,
+    higher_order_resampling=False, queue=None,
 ):
     import vtk
 
     start_time = time.time()
     expected_labels = _expected_labels(task_name)
     requested_device = "cpu" if cpu else "gpu"
-    effective_device = requested_device
+    if not cpu and hasattr(slicer, "app") and not cuda_available():
+        print("CUDA unavailable. Using serial CPU inference.", flush=True)
+        cpu = True
+    effective_device = "cpu" if cpu else "gpu"
     versions = {
         "TotalSegmentator": _installed_version("TotalSegmentator"),
         "nnunetv2": _installed_version("nnunetv2"),
@@ -307,7 +349,7 @@ def _run_cli_task(
     }
     settings = {
         "quality": quality,
-        "device": requested_device,
+        "device": effective_device,
         "requested_device": requested_device,
         "nr_thr_resamp": _THREADS_RESAMPLE,
         "nr_thr_saving": _THREADS_SAVING,
@@ -348,28 +390,25 @@ def _run_cli_task(
         raise RuntimeError("The exported NIfTI input does not match the selected CT geometry.")
 
     log_path = os.path.join(task_output_dir, "totalsegmentator.log")
-    command = [
-        python_slicer,
-        total_segmentator,
-        "-i", input_path,
-        "-o", task_output_dir,
-        "--task", task_name,
-        "--nr_thr_resamp", str(_THREADS_RESAMPLE),
-        "--nr_thr_saving", str(_THREADS_SAVING),
-        "--device", "cpu" if cpu else "gpu",
-    ]
-    if quality == "fast":
-        command.append("--fast")
-    elif quality == "faster":
-        command.append("--fastest")
-    elif quality != "normal":
-        raise ValueError("Unsupported TotalSegmentator quality setting: %s" % quality)
-    if higher_order_resampling:
-        command.append("--higher_order_resampling")
+    def make_command(name, directory):
+        return _task_command(python_slicer, total_segmentator, input_path, directory,
+                             name, quality if name == task_name else "normal", cpu,
+                             higher_order_resampling)
+
+    command = make_command(task_name, task_output_dir)
     multilabel = task_name in _MULTILABEL_TASKS
-    if multilabel:
-        command[command.index("-o") + 1] = os.path.join(task_output_dir, _MULTILABEL_FILE)
-        command.append("--ml")
+    job = None
+    if queue is not None and cpu and queue.running:
+        queue.stop()
+    if queue is not None and not cpu:
+        job = queue.take(slicer, python_slicer, versions, task_name, make_command, update_progress)
+        if job is not None:
+            task_output_dir = job.directory
+            log_path = str(job.log)
+            start_time = job.started
+            if job.command != make_command(task_name, task_output_dir):
+                raise RuntimeError("Queued inference request does not match the requested task.")
+            command = job.command
     print(
         "TotalSegmentator %s %s %s; nr_thr_resamp=%d, nr_thr_saving=%d, "
         "quality=%s, requested_device=%s, effective_device=%s, "
@@ -388,7 +427,7 @@ def _run_cli_task(
         )
     )
     print(
-        "TotalSegmentator task '%s' start; input/reference=%s (%s); "
+        "TotalSegmentator task '%s'; input/reference=%s (%s); "
         "output=%s; expected labels=%d."
         % (
             task_name,
@@ -398,14 +437,19 @@ def _run_cli_task(
             len(expected_labels),
         )
     )
-    update_progress("Running %s task %s..." % (AI_TITLE, task_name))
     exit_code = None
     task_error = None
-    try:
-        worker = get_worker(slicer, python_slicer, versions)
-        exit_code = _execute_command(slicer, command, log_path, task_name, update_progress, worker)
-    except Exception as exc:
-        task_error = exc
+    if job is not None:
+        exit_code = job.code
+        end_time = job.ended
+    else:
+        update_progress("Running %s task %s..." % (AI_TITLE, task_name))
+        try:
+            worker = get_worker(slicer, python_slicer, versions)
+            exit_code = _execute_command(slicer, command, log_path, task_name, update_progress, worker)
+        except Exception as exc:
+            task_error = exc
+        end_time = time.time()
 
     if requested_device == "gpu":
         try:
@@ -433,8 +477,8 @@ def _run_cli_task(
         {
             "task": task_name,
             "started_at": start_time,
-            "ended_at": time.time(),
-            "elapsed_seconds": time.time() - start_time,
+            "ended_at": end_time,
+            "elapsed_seconds": end_time - start_time,
             "exit_code": exit_code,
             "output_directory": task_output_dir,
             "quality": quality,
@@ -523,7 +567,7 @@ def _print_task_audit(task_name, audit):
 def run_total_task(
     slicer, volume, task_name, subset_labels, update_progress, quality, cpu,
     higher_order_resampling=False,
-    required_nonzero_labels=None, run_dir=None,
+    required_nonzero_labels=None, run_dir=None, queue=None,
 ):
     """Run one synchronous task, audit its files, and import only complete output."""
     start_task = getattr(update_progress, "start_task", None)
@@ -553,7 +597,7 @@ def run_total_task(
         input_path = os.path.join(run_dir or task_dir, "input_ct.nii.gz")
         task_output_dir, audit = _run_cli_task(
             slicer, volume, task_name, quality, cpu, update_progress,
-            task_dir, input_path, required_nonzero_labels=required_labels,
+            task_dir, input_path, required_nonzero_labels=required_labels, queue=queue,
             higher_order_resampling=higher_order_resampling,
         )
         return _import_prediction(

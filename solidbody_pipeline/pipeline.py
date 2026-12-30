@@ -88,7 +88,7 @@ from .totalsegmentator import (
 from .progress import elapsed_text, PipelineCancellation
 from .partition import PendingMasks, partition_voxels, reconcile_support
 from .config import tasks
-from . import hanseg
+from . import hanseg, mouth
 from .task_selection import bone_outputs, plan_tasks
 from .rtstruct import rtstruct_gtv_mask
 
@@ -685,7 +685,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             # The outer result is intentionally a completely closed shell.
             # Oral, nasal, sinus, airway and facial cavities are handled later
             # by the dedicated Air output and are not carved into Body.
-            print("Closed outer shell: no mouth or internal cavity openings.", flush=True)
+            print("Initial Body shell prepared. Oral air is checked during the Air task.", flush=True)
+            segmentation.SetAttribute("SolidBody.MouthClosure", None)
             segmentation.SetAttribute("SolidBody.MouthCavityCarveVersion", "v2")
             segmentation.SetAttribute("SolidBody.MouthCavityCarveVoxels", "0")
 
@@ -877,6 +878,10 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
         }
         partition_verified = False
         pending_trachea_mask = None
+        mouth_air = None
+        previous_closure = segmentation.GetAttribute("SolidBody.MouthClosure")
+        if previous_closure and "air" in run_tasks:
+            mouth_air = mouth.saved_air(json.loads(previous_closure), final_body, solid_body_mask)
 
         def enforce_voxel_ownership(fill_gaps, air_cleanup=False):
             nonlocal partition_verified
@@ -885,7 +890,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
 
             report = partition_voxels(
                 masks.read, masks.write, names, priority, solid_body_mask, final_body,
-                commit_pending=masks.flush,
+                commit_pending=masks.flush, mouth_air=mouth_air,
                 fill_gaps=fill_gaps, diagnostic_name=REMOVED_NAME, update=updateProgress,
                 air_minimum_size_voxels=AIR_MIN_ISLAND_VOXELS if fill_gaps or air_cleanup else 0,
                 minimum_island_voxels=MIN_ISLAND_VOXELS,
@@ -995,9 +1000,36 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 extraction_state["failed"] = True
                 slicer.util.errorDisplay(message)
 
+        def propose_mouth(ijk_to_ras, occupied, trachea):
+            if hanseg_audit is None or mouth_air is not None:
+                return None
+            if "body" not in run_tasks:
+                reason = "existing Body is protected. Select Body, Tissues and Air together to refine it"
+            elif SKIN_LAYER_VOXELS != 1 or AIR_LATERAL_MARGIN_MM > 0 or AIR_PADDING_MM > 0:
+                reason = "custom skin or Air clearance settings"
+            else:
+                updateProgress("Checking lip margins and CT air on the original grid...")
+                matrix = np.array([[ijk_to_ras.GetElement(i, j) for j in range(3)] for i in range(3)])
+                patch, reason = mouth.propose_closure(
+                    hanseg_labels, hanseg.CODES["Lips"], ct, final_body, solid_body_mask,
+                    removed_mask, matrix, AIR_MAX_HU)
+                if patch is not None:
+                    region = patch.region
+                    if not np.any((patch.virtual | patch.air) & (occupied[region] | trachea[region])):
+                        return patch
+                    reason = "proposed seal intersects another label"
+            skip_mouth(reason)
+            return None
+
+        def skip_mouth(reason):
+            message = "Body unchanged at the mouth. Review the opening (" + reason + ")."
+            hanseg_audit["mouthClosure"] = {"status": "skipped", "reason": reason}
+            hanseg_audit["warnings"].append(message)
+            print(message, flush=True)
+
         def create_internal_air():
             """Use the same airway geometry for separate Air and Trachea segments."""
-            nonlocal pending_trachea_mask
+            nonlocal pending_trachea_mask, mouth_air
             try:
                 updateProgress("Creating Air and Trachea...", stage=7, title="Air and Trachea")
                 segmentation_object = segmentation.GetSegmentation()
@@ -1031,25 +1063,53 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 for segment_index in range(segmentation_object.GetNumberOfSegments()):
                     source_id = segmentation_object.GetNthSegmentID(segment_index)
                     source_name = segmentation_object.GetSegment(source_id).GetName()
-                    if source_name in task_outputs["air"]:
+                    # Body is excluded by the disjoint interior. Its old inner
+                    # oral wall must not block newly enclosed air.
+                    if source_name in task_outputs["air"] or source_id == body_id:
                         continue
                     occupied_before_air |= masks.read(source_name)
 
                 ijk_to_ras = vtk.vtkMatrix4x4()
                 volume.GetIJKToRASMatrix(ijk_to_ras)
-                air_mask, air_island_count = create_air_mask(
-                    ct=ct,
-                    solid_body_mask=solid_body_mask,
-                    occupied_mask=occupied_before_air,
-                    trachea_air_mask=trachea_air_mask,
-                    ijk_to_ras=ijk_to_ras,
-                    spacing_xyz=volume.GetSpacing(),
-                    max_hu=AIR_MAX_HU,
-                    padding_mm=AIR_PADDING_MM,
-                    opening_close_mm=AIR_OPENING_CLOSE_MM,
-                    length_from_top_mm=AIR_LENGTH_FROM_TOP_MM,
-                    skin_mask=final_body,
-                )
+                patch = propose_mouth(ijk_to_ras, occupied_before_air, trachea_air_mask)
+                if patch is not None:
+                    region = patch.region
+                    before = final_body[region].copy(), solid_body_mask[region].copy()
+                    final_body[region], solid_body_mask[region] = patch.skin, patch.interior
+
+                def calculate_air():
+                    return create_air_mask(
+                        ct=ct,
+                        solid_body_mask=solid_body_mask,
+                        occupied_mask=occupied_before_air,
+                        trachea_air_mask=trachea_air_mask,
+                        ijk_to_ras=ijk_to_ras,
+                        spacing_xyz=volume.GetSpacing(),
+                        max_hu=AIR_MAX_HU,
+                        padding_mm=AIR_PADDING_MM,
+                        opening_close_mm=AIR_OPENING_CLOSE_MM,
+                        length_from_top_mm=AIR_LENGTH_FROM_TOP_MM,
+                        skin_mask=final_body,
+                    )
+
+                air_mask, air_island_count = calculate_air()
+                if patch is not None:
+                    if not air_mask[region][patch.air].all():
+                        # Respect the user's Air extent. Never force new voxels
+                        # into an excluded region or leave a partial seal.
+                        final_body[region], solid_body_mask[region] = before
+                        skip_mouth("Air settings exclude part of the opening")
+                        air_mask, air_island_count = calculate_air()
+                    else:
+                        live_write(BODY_NAME, final_body)
+                        if not np.array_equal(live_read(BODY_NAME), final_body):
+                            raise RuntimeError("Mouth closure failed Body readback verification.")
+                        segmentation.SetAttribute("SolidBody.SkinEnvelope", pack_body_envelope(final_body))
+                        segmentation.SetAttribute("SolidBody.SolidEnvelope", pack_body_envelope(solid_body_mask))
+                        segmentation.SetAttribute("SolidBody.MouthClosure", json.dumps(patch.record()))
+                        mouth_air = region, patch.air
+                        hanseg_audit["mouthClosure"] = patch.summary()
+                        print("Virtual mouth closure:", patch.summary(), flush=True)
 
                 if AIR_LATERAL_MARGIN_MM > 0:
                     air_mask = trim_lateral_air(
@@ -1174,14 +1234,19 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         seg.RemoveSegment(old_id)
                 add_totalsegmentator_labels(queue)
         if not extraction_state["failed"] and "air" in run_tasks:
+            air_message = "The selected TotalSegmentator tasks are complete."
+            if hanseg_audit is not None and "body" in run_tasks:
+                air_message += ("\n\nIf the lips surround an open air gap, Body will include a "
+                                "virtual boundary across the mouth. Review it before using the result.")
             if confirm_checkpoint(
-                    "air",
-                    "The selected TotalSegmentator tasks are complete.\n\nContinue with Air and Trachea creation, or Stop and keep the completed results?"):
+                    "air", air_message + "\n\nContinue with Air and Trachea creation, or Stop and keep the completed results?"):
                 create_internal_air()
             else:
                 stop_remaining_tasks("air")
         if not extraction_state["failed"]:
             if hanseg_audit is not None:
+                if "air" not in run_tasks and not previous_closure:
+                    skip_mouth("Air and Trachea was not run")
                 seg = segmentation.GetSegmentation()
                 present = {seg.GetNthSegment(i).GetName() for i in range(seg.GetNumberOfSegments())}
 
@@ -1232,6 +1297,10 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         slicer.util.arrayFromSegmentBinaryLabelmap(segmentation, current_id, volume)):
                         raise RuntimeError("Protected manual segment changed: %s. Previous results will be restored." % name)
             if hanseg_audit is not None:
+                if hanseg_audit.get("mouthClosure", {}).get("status") == "applied":
+                    region, expected_air = mouth_air
+                    if not live_read(AIR_LABEL_NAME)[region][expected_air].all():
+                        raise RuntimeError("Confirmed oral Air was lost during ownership verification.")
                 classes = json.loads(segmentation.GetAttribute("SolidBody.VoxelPartitionAudit"))["classes"]
                 for name, action in hanseg_audit["actions"].items():
                     if action == "predicted" and not classes.get(name, {}).get("voxels"):
@@ -1309,6 +1378,9 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             completion_message += "\nUse Show 3D to build the surface preview."
             if hanseg_audit is not None:
                 completion_message += "\nReview the Support model contours, including left/right orientation."
+                if hanseg_audit.get("mouthClosure", {}).get("status") == "applied":
+                    completion_message += ("\nBody includes a virtual mouth closure. Review the seal and Air "
+                                           "before measuring volume or assigning tissue properties.")
                 if hanseg_audit["warnings"]:
                     completion_message += "\nCheck: " + ", ".join(hanseg_audit["warnings"])
             transaction_success = True

@@ -65,6 +65,27 @@ class DatasetExportTests(unittest.TestCase):
     def export(self, patient="HN_001", **kwargs):
         return export_dataset(self.root, patient, self.volume, self.segmentation, **kwargs)
 
+    def test_virtual_mouth_geometry_tracks_export_without_extra_class(self):
+        from solidbody_pipeline.body import pack_body_envelope
+        original = self.segmentation.GetAttribute
+        record = {"version": 1, "boundsKJI": [[0, 1], [0, 1], [1, 2]],
+                  "virtualBodyVoxels": 1,
+                  "virtualBodyBits": pack_body_envelope(self.np.ones((1, 1, 1), bool))}
+        self.segmentation.GetAttribute = lambda key: (
+            json.dumps(dict(record, mouthAirBits="local-only"))
+            if key == "SolidBody.MouthClosure" else original(key))
+        self.export()
+        _, dataset, _ = dataset_paths(self.root, "HN_001")
+
+        def metadata():
+            return json.loads((dataset / "dataset.json").read_text())
+
+        self.assertEqual(metadata()["med3dpipeline"]["patients"]["HN_001"]["mouthClosure"], record)
+        self.assertNotIn("Lips", metadata()["labels"])
+        self.segmentation.GetAttribute = original
+        self.export(update=True)
+        self.assertNotIn("mouthClosure", metadata()["med3dpipeline"]["patients"]["HN_001"])
+
     def test_hanseg_export_and_legacy_isolation(self):
         from api.dataset_export import HANSEG_CLASSES, MANUAL_CLASSES, validate_mapping
         self.names.extend((*MANUAL_CLASSES, *HANSEG_CLASSES, "EyeLens_L", "vertebrae_C2"))
@@ -73,8 +94,9 @@ class DatasetExportTests(unittest.TestCase):
         mapping = validate_mapping(json.loads((dataset / "dataset.json").read_text()))
         self.assertEqual(mapping["Air"], 1)
         self.assertEqual(mapping["Cochlea_L"], 29)
-        self.assertEqual(mapping["Cavity_Oral"], 38)
-        self.assertGreater(mapping["EyeLens_L"], 38)
+        self.assertNotIn("Lips", mapping)
+        self.assertEqual(mapping["Cavity_Oral"], 37)
+        self.assertGreater(mapping["EyeLens_L"], 37)
         label = self.nib.load(paths[1]).get_fdata().transpose(2, 1, 0)
         for name in self.names:
             self.assertEqual(label.flat[self.names.index(name)], mapping[name])
@@ -82,6 +104,20 @@ class DatasetExportTests(unittest.TestCase):
         self.names = list(DATASET_CLASSES)
         with self.assertRaisesRegex(ValueError, "Support model mapping"):
             self.export("HN_003")
+
+    def test_legacy_lips_schema_stays_isolated(self):
+        from api.dataset_export import LEGACY_HANSEG_CLASSES, MANUAL_CLASSES, validate_mapping
+        self.names.extend((*MANUAL_CLASSES, *LEGACY_HANSEG_CLASSES))
+        self.export()
+        _, dataset, _ = dataset_paths(self.root, "HN_001")
+        original = (dataset / "dataset.json").read_bytes()
+        mapping = validate_mapping(json.loads(original))
+        self.assertEqual(mapping["Lips"], 36)
+        self.assertEqual(mapping["Cavity_Oral"], 38)
+        self.names.remove("Lips")
+        with self.assertRaisesRegex(ValueError, "Support model mapping"):
+            self.export("HN_002")
+        self.assertEqual((dataset / "dataset.json").read_bytes(), original)
 
     def test_neck_structures_have_distinct_training_ids(self):
         result = self.export()

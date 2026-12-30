@@ -56,7 +56,7 @@ class HaNSegTests(unittest.TestCase):
                          self.masks.__setitem__, set(self.masks), set(protected),
                          self.np.ones(self.shape, dtype=bool), air, lambda message: None)
 
-    def test_all_13_and_exclusive_ownership(self):
+    def test_lips_reference_only_and_exclusive_ownership(self):
         from solidbody_pipeline.partition import partition_voxels
         from solidbody_pipeline.config import VOXEL_CLASS_PRIORITY
         from solidbody_pipeline.task_selection import bone_outputs
@@ -70,8 +70,11 @@ class HaNSegTests(unittest.TestCase):
             if name.startswith(("A_Carotid", "Parotid")):
                 self.mask(name.replace("A_Carotid", "CommonCarotidArtery"), x)
         self.merge()
-        self.assertEqual(len(self.audit["actions"]), 13)
-        self.assertEqual(len(self.masks), 14)
+        self.assertNotIn("Lips", self.masks)
+        self.assertNotIn("Lips", self.audit["actions"])
+        self.assertNotIn("Lips", HANSEG_FULL_ORDER)
+        self.assertEqual(len(self.audit["actions"]), 12)
+        self.assertEqual(len(self.masks), 13)
         priority = list(VOXEL_CLASS_PRIORITY[:-1]) + list(self.h.NEW) + ["Air"]
         report = partition_voxels(self.masks.__getitem__, self.masks.__setitem__, list(self.masks),
                                   priority, ~self.masks["Body"], self.masks["Body"],

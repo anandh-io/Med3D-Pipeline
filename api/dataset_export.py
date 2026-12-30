@@ -28,12 +28,17 @@ DATASET_CLASSES = CAROTID_CLASSES + ("Brainstem",)
 TRAINING_CLASS_ORDER = DATASET_CLASSES
 # This module also runs as a standalone script in Slicer. Keep in sync with config.MANUAL_LABELS.
 MANUAL_CLASSES = ("Cochlea_L", "Cochlea_R", "OpticChiasm", "CavernousSinus")
-HANSEG_CLASSES = ("Glottis", "Larynx_SG", "Pituitary", "Lips", "BuccalMucosa", "Cavity_Oral")
+# Existing datasets keep their original IDs. Never mix the two schemas.
+LEGACY_HANSEG_CLASSES = ("Glottis", "Larynx_SG", "Pituitary", "Lips", "BuccalMucosa", "Cavity_Oral")
+HANSEG_CLASSES = tuple(name for name in LEGACY_HANSEG_CLASSES if name != "Lips")
 HANSEG_ORDER = TRAINING_CLASS_ORDER + MANUAL_CLASSES + HANSEG_CLASSES
 # The hosted UI injects the same list as the local pipeline.
 if "INTERNAL_LABEL_NAMES" not in globals():
     from solidbody_pipeline.config import INTERNAL_LABEL_NAMES
-HANSEG_FULL_ORDER = HANSEG_ORDER + tuple(n for n in dict.fromkeys(INTERNAL_LABEL_NAMES) if n not in HANSEG_ORDER)
+LEGACY_HANSEG_ORDER = TRAINING_CLASS_ORDER + MANUAL_CLASSES + LEGACY_HANSEG_CLASSES
+_EXTRA_LABELS = tuple(n for n in dict.fromkeys(INTERNAL_LABEL_NAMES) if n not in HANSEG_ORDER)
+HANSEG_FULL_ORDER = HANSEG_ORDER + _EXTRA_LABELS
+LEGACY_HANSEG_FULL_ORDER = LEGACY_HANSEG_ORDER + _EXTRA_LABELS
 
 
 
@@ -178,7 +183,8 @@ def validate_mapping(metadata):
         raise ValueError("Existing class IDs must be unique and consecutive from 0; no IDs were changed.")
     if max(labels.values()) > 65535:
         raise ValueError("Class IDs exceed the supported uint16 range.")
-    schemas = (HANSEG_FULL_ORDER, HANSEG_ORDER, TRAINING_CLASS_ORDER + MANUAL_CLASSES, TRAINING_CLASS_ORDER,
+    schemas = (HANSEG_FULL_ORDER, HANSEG_ORDER, LEGACY_HANSEG_FULL_ORDER, LEGACY_HANSEG_ORDER,
+               TRAINING_CLASS_ORDER + MANUAL_CLASSES, TRAINING_CLASS_ORDER,
                CAROTID_CLASSES, OESOPHAGUS_CLASSES, SPLIT_AIR_CLASSES,
                COMBINED_AIR_CLASSES, LEGACY_DATASET_CLASSES)
     if not any(set(labels) == {"background", *schema} for schema in schemas):
@@ -412,17 +418,20 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
         if "Brainstem" in names and not carotids:
             raise ValueError("Run Tissues with both internal carotids before exporting Brainstem as class 28.")
         new_dataset = not (dataset / "dataset.json").exists()
-        hanseg_scene = bool(segmentation.GetAttribute("SolidBody.HaNSegReview") or set(names).intersection(HANSEG_CLASSES))
+        hanseg_scene = bool(segmentation.GetAttribute("SolidBody.HaNSegReview") or set(names).intersection(LEGACY_HANSEG_CLASSES))
         if new_dataset and hanseg_scene:
             if not carotids or "Trachea" not in names:
                 raise ValueError("Complete Tissues and Air + Trachea before exporting a dataset with the Support model.")
-            order = HANSEG_FULL_ORDER if set(names) - set(HANSEG_ORDER) - {"GTV", "Support"} else HANSEG_ORDER
+            base, full = ((LEGACY_HANSEG_ORDER, LEGACY_HANSEG_FULL_ORDER)
+                          if "Lips" in names else (HANSEG_ORDER, HANSEG_FULL_ORDER))
+            order = full if set(names) - set(base) - {"GTV", "Support"} else base
             labels.update({name: i for i, name in enumerate(order, 1)})
         elif new_dataset:
             for name in ("Brainstem", *INTERNAL_CAROTIDS, "Oesophagus", "Trachea"):
                 if name not in names:
                     labels.pop(name, None)
-        elif hanseg_scene != set(HANSEG_CLASSES).issubset(labels):
+        elif (hanseg_scene != set(HANSEG_CLASSES).issubset(labels)
+              or ("Lips" in names) != ("Lips" in labels)):
             raise ValueError("This dataset uses a different Support model mapping. Select a new dataset folder.")
         if ("Oesophagus" in names) != ("Oesophagus" in labels):
             raise ValueError("This scene and dataset use different Oesophagus mappings. Select a new dataset folder.")
@@ -504,6 +513,16 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
                       "scene": paths[2].relative_to(root).as_posix()},
             "includedSegments": included,
         }
+        # Preserve the virtual surface separately from the training IDs. Only
+        # copy the generated geometry fields, never arbitrary scene metadata.
+        patient_record = tracking["patients"][patient]
+        patient_record.pop("mouthClosure", None)
+        closure = segmentation.GetAttribute("SolidBody.MouthClosure")
+        if closure and "Body" in included:
+            record = json.loads(closure)
+            patient_record["mouthClosure"] = {
+                key: record[key] for key in ("version", "boundsKJI", "virtualBodyVoxels", "virtualBodyBits")
+            }
         metadata_file = staging / "dataset.json"
         metadata_file.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         progress("Committing verified patient files…")

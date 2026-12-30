@@ -15,7 +15,8 @@ from .progress import stop_process_tree
 CODES = {"A_Carotid_L": 1, "A_Carotid_R": 2, "BuccalMucosa": 6, "Cavity_Oral": 7,
          "Cochlea_L": 8, "Cochlea_R": 9, "Glottis": 21, "Larynx_SG": 22,
          "Lips": 23, "OpticChiasm": 24, "Parotid_L": 27, "Parotid_R": 28, "Pituitary": 29}
-NEW = ("Glottis", "Larynx_SG", "Pituitary", "Lips", "BuccalMucosa", "Cavity_Oral")
+# Lips stays in the raw ID table only. The contour is never a tissue output.
+NEW = ("Glottis", "Larynx_SG", "Pituitary", "BuccalMucosa", "Cavity_Oral")
 MANUAL = ("Cochlea_L", "Cochlea_R", "OpticChiasm")
 
 

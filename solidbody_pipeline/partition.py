@@ -95,7 +95,7 @@ class PendingMasks:
 def partition_voxels(read_mask, write_mask, names, priority, interior, skin,
                      fill_gaps=True, diagnostic_name=REMOVED_NAME, update=None,
                      air_minimum_size_voxels=0, minimum_island_voxels=0, locked_names=(),
-                     log_timing=None, commit_pending=None):
+                     log_timing=None, commit_pending=None, mouth_air=None):
     """Stream one class at a time; higher-priority classes claim voxels first.
 
     The domain is the saved body interior plus its disjoint skin. Residual
@@ -281,13 +281,14 @@ def partition_voxels(read_mask, write_mask, names, priority, interior, skin,
         removed_islands = removed_air_voxels = 0
         if name == "Air":
             clean, removed_islands, removed_air_voxels = remove_small_air_islands(
-                clean, air_minimum_size_voxels, trachea_candidate
+                clean, air_minimum_size_voxels, trachea_candidate, preserve=mouth_air
             )
         common_removed_islands = common_removed_voxels = 0
         # The saved shell must survive exactly, including disconnected edge fragments.
         if name not in (body_name, diagnostic_name) and name not in ISLAND_CLEANUP_EXEMPT_NAMES:
             clean, common_removed_islands, common_removed_voxels = remove_small_components(
-                clean, minimum_island_voxels, trachea_candidate
+                clean, minimum_island_voxels, trachea_candidate,
+                preserve=mouth_air if name == "Air" else None
             )
         cleanup_seconds += perf_counter() - cleanup_start
         filled = 0

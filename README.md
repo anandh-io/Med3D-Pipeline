@@ -45,6 +45,12 @@ The crop retains all slices, original voxel spacing and a 30 mm margin around Bo
 
 Cropping changes the context each model sees. Compare contours with full-volume results on representative scans before routine use, particularly for small and paired structures. A matching grid alone cannot establish contour equivalence.
 
+### Auto-v2 skin contour
+
+Rerun **Body** to apply the contour fit. After opening and joint smoothing, Auto-v2 checks short peaks and dents against nearby CT sections. It can trim a weak edge or a thin external layer separated by air within 3 mm. It can recover one missing voxel when the original body and CT both support it. The inward skin layer is then built on the selected CT grid. An Air-only rerun keeps the saved contour.
+
+Review the result in all three planes, especially where an immobilisation mask touches the skin. The fit cannot reliably separate materials in direct contact. Some steps remain visible at the original slice spacing.
+
 ### Optional Support model (HaN-Seg CT) for head and neck research
 
 Use the [MIC-DKFZ model](https://huggingface.co/MIC-DKFZ/nnUNet_hanseg-ct) under its **CC BY-NC 4.0** licence. The model weights have separate terms from the suite code. Cite nnU-Net and the [HaN-Seg dataset](https://doi.org/10.1002/mp.16197) in research using these predictions.

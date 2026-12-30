@@ -131,6 +131,86 @@ class OuterSkinTests(unittest.TestCase):
         self.assertTrue(fitted[3, 10, 4:15].all())
         self.assertFalse(fitted[3, 10, 1:4].any())
 
+    def test_surface_fit_corrects_short_steps_from_all_four_sides(self):
+        np = self.np
+        expected = np.zeros((13, 48, 48), bool)
+        expected[:, 8:40, 8:40] = True
+        ct = np.where(expected, 20, -1000).astype(np.int16)
+        body = expected.copy()
+        # An external strip, then a clear gap, then the actual skin.
+        body[3, 5:8, 16:33] = True
+        ct[3, 5, 16:33] = 75
+        # A weak one-pixel peak and a shallow notch over genuine tissue.
+        body[6, 7, 16:33] = True
+        ct[6, 7, 16:33] = -125
+        body[9, 8, 16:33] = False
+        original_ct = ct.copy()
+        for rotation in range(4):
+            def rotate(a):
+                return np.rot90(a, rotation, axes=(1, 2))
+            result = self.body.refine_auto_v2_surface(
+                rotate(body), rotate(ct), rotate(ct > -240), (.921875, .921875, 2.5))
+            np.testing.assert_array_equal(result, rotate(expected))
+        np.testing.assert_array_equal(ct, original_ct)
+        self.assertTrue(body[3, 5, 18])
+
+    def test_surface_fit_protects_real_skin_cavities_and_air(self):
+        np = self.np
+        mask = np.zeros((15, 40, 44), bool)
+        mask[:, 8:33, 7:36] = True
+        mask[5, 7, 15:26] = True  # continuous tissue, no separating gap
+        mask[9, 8, 15:26] = False  # real air notch
+        mask[11, 8, 15:26] = False  # material excluded by the bed cut
+        ct = np.where(mask, 10, -1000)
+        ct[11, 8, 15:26] = 100
+        ct[3:13, 16:23, 18:24] = -980
+        result = self.body.refine_auto_v2_surface(mask, ct, mask, (1, 1, 2.5))
+        np.testing.assert_array_equal(result, mask)
+
+    def test_surface_fit_respects_physical_depth_and_slice_spacing(self):
+        np = self.np
+        mask = np.zeros((13, 48, 48), bool)
+        mask[:, 8:40, 8:40] = True
+        mask[6, 5:8, 12:36] = True
+        ct = np.where(mask, 40, -1000)
+        ct[6, 6:8, 12:36] = -950
+        for spacing in [(1, 1.25, 2.5), (1, 1, 6)]:
+            result = self.body.refine_auto_v2_surface(mask, ct, ct > -240, spacing)
+            np.testing.assert_array_equal(result, mask)
+
+    def test_trim_with_surface_fit_does_not_extend_airway_cut_or_remove_bone(self):
+        np = self.np
+        mask = np.zeros((15, 40, 44), bool)
+        mask[:, 6:33, 7:36] = True
+        mask[2, 4:6, 14:29] = True
+        ct = np.where(mask, 10, -1000)
+        ct[2, 4, 14:29] = 780
+        ct[2, 5, 14:29] = -900
+        ct[8, 6:11, 14:29] = -950
+        before = self.body.trim_exterior_air(mask, ct)
+        after = self.body.trim_exterior_air(mask, ct, original_body=ct > -240, spacing_xyz=(1, 1, 2.5))
+        np.testing.assert_array_equal(after, before)
+
+    def test_surface_fit_reduces_error_on_a_curved_neck(self):
+        np = self.np
+        z, y, x = np.ogrid[:45, :96, :96]
+        expected = ((x - 48) / 32)**2 + ((y - 48) / (32 + 5 * np.cos(z / 7)))**2 <= 1
+        mask = expected.copy()
+        ct = np.where(expected, 20, -1000)
+        for k in range(3, 42, 6):
+            for i in range(36, 61):
+                edge = expected[k, :, i].argmax()
+                mask[k, edge-3:edge, i] = True
+                ct[k, edge-3, i] = 75
+                mask[k+2, expected[k+2, :, i].argmax(), i] = False
+        before = self.body.trim_exterior_air(mask, ct)
+        after = self.body.trim_exterior_air(mask, ct, original_body=ct > -240,
+                                             spacing_xyz=(.921875, .921875, 2.5))
+        self.assertLess((after & ~expected).sum(), (before & ~expected).sum())
+        self.assertLess((expected & ~after).sum(), (expected & ~before).sum())
+        self.assertFalse(((after ^ before) & (before == expected)).any())
+        self.assertTrue(after[:, 48, 48].all())
+
     def test_cropped_scan_does_not_turn_the_entire_end_slice_into_skin(self):
         mask = self.np.zeros((8, 9, 9), dtype=bool)
         mask[:, 1:8, 1:8] = True

@@ -51,8 +51,8 @@ def build_external_body_envelope(mask, spacing_xyz, close_radius_mm, update=None
     return ndi.binary_fill_holes(envelope)
 
 
-def trim_exterior_air(envelope, ct):
-    """Retract smoothing overhangs at the visible CT boundary, never expand it."""
+def trim_exterior_air(envelope, ct, *, original_body=None, spacing_xyz=None):
+    """Trim exterior air and optionally fit Auto-v2 to the pre-opening body."""
     if envelope.shape != ct.shape or envelope.ndim != 3:
         raise ValueError("Body and CT must share the same three-dimensional grid.")
     fitted = np.empty_like(envelope, dtype=bool)
@@ -64,11 +64,101 @@ def trim_exterior_air(envelope, ct):
 
     for k, plane in enumerate(ordered_map(trim, range(len(envelope)), limit=6)):
         fitted[k] = plane
+    if original_body is not None:
+        fitted = refine_auto_v2_surface(fitted, ct, original_body, spacing_xyz)
     # Remove fragments disconnected by trimming before the layer is extracted.
     fitted, count = largest_island(fitted)
     if not count:
         raise RuntimeError("No body remains after fitting the outer contour to the CT.")
     return fitted
+
+
+def refine_auto_v2_surface(body, ct, original, spacing_xyz):
+    """Fit short surface outliers using adjacent CT profiles in physical space.
+
+    Only inspect the first hit from each side of each axial slice. Never
+    smooth the thin shell itself or search along an internal cavity wall.
+    All four passes read the same contour so corrections cannot accumulate.
+    """
+    spacing = np.asarray(spacing_xyz, dtype=float)
+    if spacing.shape != (3,) or not np.isfinite(spacing).all() or (spacing <= 0).any():
+        raise ValueError("Surface fitting requires positive finite CT spacing.")
+    spacing = spacing[::-1]
+    if body.ndim != 3 or body.shape != ct.shape or body.shape != original.shape:
+        raise ValueError("Surface fitting requires matching CT and body grids.")
+    result = body.copy()
+    for axis in (1, 2):
+        step = spacing[axis]
+        # Local median depth across adjacent rays and neighbouring sections.
+        # Cap the stencil on finely resampled grids.
+        dz, dw = spacing[0], spacing[3 - axis]
+        kz, kw = min(3, int(3.5 / dz)), min(6, int(3.5 / dw))
+        z, w = np.ogrid[-kz:kz+1, -kw:kw+1]
+        window = (z * dz)**2 + (w * dw)**2 <= 3.5**2
+        if window.sum() < 5 or step > 1.5:
+            continue
+        for direction in (1, -1):
+            surface, image, source, output = (
+                np.moveaxis(a, axis, -1)[..., ::direction] for a in (body, ct, original, result)
+            )
+            depth = surface.argmax(axis=-1).astype(np.int32)
+            # Missing rays and scans clipped at the image boundary cannot
+            # supply a deeper target for trimming or an anchor for growth.
+            depth[depth == 0] = -1
+            target = ndi.median_filter(depth, footprint=window, mode="nearest")
+            delta = target - depth
+            # Require a short peak or notch, not a slope, corner or step.
+            isolated = np.zeros_like(depth, dtype=bool)
+            for dim, radius in enumerate((kz, kw)):
+                if radius == 0:
+                    continue
+                a, b = np.roll(depth, 1, axis=dim), np.roll(depth, -1, axis=dim)
+                # The average of opposing rays follows a locally sloped
+                # neck better than assuming both sides lie at one depth.
+                agree = (a > 0) & (b > 0) & (np.abs(a + b - 2 * target) * step <= 3.0)
+                agree &= (((a > depth) & (b > depth) & (delta > 0)) |
+                          ((a <= depth) & (b <= depth) & (a + b <= 2 * depth - 2) & (delta < 0)))
+                np.moveaxis(agree, dim, 0)[[0, -1]] = False
+                isolated |= agree
+
+            backing = max(2, int(np.ceil(2.0 / step)))
+            eligible = isolated & (depth > 0) & (target > 0)
+            reach = min(8, int(3.0 / step))
+            eligible &= (np.abs(delta) <= reach) & (depth + reach + backing <= surface.shape[-1])
+            k, j = np.nonzero(eligible)
+            if not k.size:
+                continue
+            start, end = depth[k, j], target[k, j]
+            # A correction must end on sustained tissue, never on an airway.
+            index = (k[:, None], j[:, None], start[:, None] + np.arange(reach + backing))
+            profile = image[index]
+            tissue = surface[index] & (profile > -150)
+
+            # Recover at most one lost voxel from the actual pre-opening body.
+            d = start - 1
+            restore = (end < start) & tissue[:, :backing].all(axis=1)
+            restore &= source[k, j, d] & (image[k, j, d] > -150)
+            output[k[restore], j[restore], d[restore]] = True
+
+            # Seek the actual tissue transition near the median, without
+            # cutting into continuous tissue to match the median exactly.
+            gap = profile <= -500
+            for n in range(1, reach + 1):
+                if n == 1:
+                    evidence = (profile[:, 0] > -150) & (profile[:, 0] <= -100)
+                else:
+                    # One uninterrupted gap following a layer up to 1.5 mm.
+                    evidence = ~gap[:, 0] & gap[:, n - 1] & ((~gap[:, :n]).sum(axis=1) * step <= 1.5)
+                    evidence &= ~(gap[:, :n-1] & ~gap[:, 1:n]).any(axis=1)
+                    evidence &= (profile[:, :n] < 300).all(axis=1)
+                remove = evidence & (end > start) & (np.abs(start + n - end) * step <= 1.5)
+                remove &= tissue[:, n:n + backing].all(axis=1)
+                output[k[remove, None], j[remove, None], start[remove, None] + np.arange(n)] = False
+    removed = np.count_nonzero(body & ~result)
+    recovered = np.count_nonzero(result & ~body)
+    print("Auto-v2 CT surface fit before island cleanup: trimmed %d voxels, restored %d." %
+          (removed, recovered), flush=True)
+    return result
 
 
 def skin_neighborhood(spacing):

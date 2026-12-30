@@ -762,8 +762,14 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             segmentation.SetAttribute("SolidBody.MouthCavityCarveVersion", "v2")
             segmentation.SetAttribute("SolidBody.MouthCavityCarveVoxels", "0")
 
+            if outer_body == 2:
+                updateProgress("Fitting the outer contour to neighbouring CT slices...")
+                solid_body_mask = trim_exterior_air(
+                    solid_body_mask, ct, original_body=largest_body, spacing_xyz=volume.GetSpacing()
+                )
+            else:
+                solid_body_mask = trim_exterior_air(solid_body_mask, ct)
             updateProgress("Reserving %d voxel layer(s) inside the body contour..." % SKIN_LAYER_VOXELS)
-            solid_body_mask = trim_exterior_air(solid_body_mask, ct)
             skin_shell = create_fixed_voxel_skin_shell(
                 solid_body_mask, SKIN_LAYER_VOXELS, spacing_xyz=volume.GetSpacing()
             )
@@ -775,7 +781,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             segmentation.SetAttribute("SolidBody.EnvelopeShape", repr(tuple(ct.shape)))
             segmentation.SetAttribute("SolidBody.SolidEnvelope", pack_body_envelope(solid_body_mask))
             segmentation.SetAttribute("SolidBody.SkinDirection", "inward")
-            segmentation.SetAttribute("SolidBody.SkinProfile", "ct-edge-spacing-v2")
+            segmentation.SetAttribute("SolidBody.SkinProfile", "ct-surface-v3" if outer_body == 2 else "ct-edge-spacing-v2")
             segmentation.SetAttribute("SolidBody.SkinMode", "voxels")
             segmentation.SetAttribute("SolidBody.SkinLayerVoxels", str(SKIN_LAYER_VOXELS))
             segmentation.SetAttribute("SolidBody.SkinThicknessMm", None)

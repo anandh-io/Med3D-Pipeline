@@ -44,7 +44,7 @@ try:
     assert [e[1].get("SmoothingMethod", e[0]) for e in effects] == ["MORPHOLOGICAL_OPENING", "JOINT_TAUBIN"], effects
     assert node.GetAttribute("SolidBody.SkinMode") == "voxels"
     assert node.GetAttribute("SolidBody.SkinDirection") == "inward"
-    assert node.GetAttribute("SolidBody.SkinProfile") == "ct-edge-spacing-v2"
+    assert node.GetAttribute("SolidBody.SkinProfile") == "ct-surface-v3"
     np.testing.assert_array_equal(
         shell, p.create_fixed_voxel_skin_shell(solid | shell, spacing_xyz=ct.GetSpacing())
     )

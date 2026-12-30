@@ -14,6 +14,7 @@ CLOSING_MM = 5.0                # Morphology-kernel diameter.
 GAUSSIAN_SIGMA_MM = 3.0         # Gaussian standard deviation.
 HOLLOW_THICKNESS_MM = 3.0       # Retained for legacy settings only. Skin uses voxel layers.
 AUTO_V2_JOINT_SMOOTHING = 0.50
+AUTO_V2_MASK_SMOOTHING_MM = 0.0  # Optional 3D contour smoothing for immobilisation masks.
 AUTO_V2_DISPLAY_SMOOTHING = 0.60
 SKIN_LAYER_VOXELS = 1          # Layers reserved inside the outer contour.
 SKIN_OPENING_CLOSE_RADIUS_MM = 10.0  # Seal mouth/nasal openings before extracting the external skin.

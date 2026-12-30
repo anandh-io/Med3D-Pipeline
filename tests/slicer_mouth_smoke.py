@@ -103,6 +103,12 @@ def run():
             patch.object(slicer.util, "confirmYesNoDisplay", return_value=True), \
             patch.object(slicer.util, "infoDisplay"), \
             patch.object(slicer.util, "errorDisplay", side_effect=AssertionError):
+        with patch.object(p, "AUTO_V2_MASK_SMOOTHING_MM", 2.5):
+            p.run_pipeline(outer_body=2)
+            check(main_node())
+        slicer.mrmlScene.RemoveNode(main_node())
+        model.reset_mock()
+        model.return_value = (support_labels, {"actions": {}, "warnings": []})
         p.run_pipeline(outer_body=2)
         node = main_node()
         check(node)

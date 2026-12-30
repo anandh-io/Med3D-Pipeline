@@ -14,7 +14,7 @@ class AutoV2Tests(unittest.TestCase):
     def test_modes_and_limits(self):
         for mode in (0, 2, 1):
             self.assertEqual(resolve_configuration({"configuration": {"outer_body": mode}})["outer_body"], mode)
-        for name, value in (("AUTO_V2_JOINT_SMOOTHING", 1.1), ("AUTO_V2_DISPLAY_SMOOTHING", -0.1), ("HOLLOW_THICKNESS_MM", 0)):
+        for name, value in (("AUTO_V2_JOINT_SMOOTHING", 1.1), ("AUTO_V2_MASK_SMOOTHING_MM", 4.1), ("AUTO_V2_DISPLAY_SMOOTHING", -0.1), ("HOLLOW_THICKNESS_MM", 0)):
             with self.assertRaises(ConfigurationInvalid):
                 resolve_configuration({"configuration": {name: value}})
 
@@ -28,6 +28,7 @@ class AutoV2Tests(unittest.TestCase):
             ns = {}
             exec(sources["config"], ns)
             identity = {k: v for k, v in settings.items() if k != "tasks"}
+            self.assertEqual(identity.pop("AUTO_V2_MASK_SMOOTHING_MM"), 0.0)
             if mode != 2:
                 for key in ("AUTO_V2_JOINT_SMOOTHING", "AUTO_V2_DISPLAY_SMOOTHING", "HOLLOW_THICKNESS_MM"):
                     identity.pop(key)

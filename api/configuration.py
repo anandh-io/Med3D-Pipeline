@@ -37,6 +37,7 @@ _DEFINITIONS = {
     "HU_MIN": ("integer", "body", "Manual body uses CT values greater than this HU threshold.", {}),
     "POSTERIOR_CUT_DEPTH_MM": ("number", "body", "Posterior cut depth from candidate minimum RAS Y, in mm.", {}),
     "AUTO_V2_JOINT_SMOOTHING": ("number", "body", "Auto-v2 Joint smoothing factor.", {"minimum": 0, "maximum": 1}),
+    "AUTO_V2_MASK_SMOOTHING_MM": ("number", "body", "Smooth the filled Body before extracting skin. For scans with a mesh mask try 2.5 mm. Zero disables this step. Review skin against CT.", {"minimum": 0, "maximum": 4}),
     "AUTO_V2_DISPLAY_SMOOTHING": ("number", "skin", "Auto-v2 closed-surface display smoothing factor; does not alter the binary shell.", {"minimum": 0, "maximum": 1}),
     "HOLLOW_THICKNESS_MM": ("number", "skin", "Legacy setting retained for compatibility. Use SKIN_LAYER_VOXELS.", {"exclusiveMinimum": 0}),
     "OPENING_MM": ("number", "body", "Body opening kernel diameter in mm; Slicer effect validates applicability.", {}),
@@ -72,7 +73,7 @@ for _order, (_name, (_type, _group, _description, _rules)) in enumerate(_DEFINIT
         _field["x-ui"]["enabledWhen"] = {"path": "/HANSEG_CT", "operator": "eq", "value": True}
     if _name in ("HU_MIN", "POSTERIOR_CUT_DEPTH_MM"):
         _field["x-ui"]["enabledWhen"] = {"path": "/outer_body", "operator": "in", "value": [0, 2]}
-    if _name in ("AUTO_V2_JOINT_SMOOTHING", "AUTO_V2_DISPLAY_SMOOTHING", "HOLLOW_THICKNESS_MM"):
+    if _name in ("AUTO_V2_JOINT_SMOOTHING", "AUTO_V2_MASK_SMOOTHING_MM", "AUTO_V2_DISPLAY_SMOOTHING", "HOLLOW_THICKNESS_MM"):
         _field["x-ui"]["enabledWhen"] = {"path": "/outer_body", "operator": "eq", "value": 2}
     if _name in ("CLOSING_MM", "GAUSSIAN_SIGMA_MM", "SKIN_OPENING_CLOSE_RADIUS_MM"):
         _field["x-ui"]["enabledWhen"] = {"path": "/outer_body", "operator": "in", "value": [0, 1]}
@@ -203,6 +204,7 @@ AUTO_V2_SCRIPT_DEFAULTS = {
     "POSTERIOR_CUT_DEPTH_MM": 145.0,
     "OPENING_MM": 3.0,
     "AUTO_V2_JOINT_SMOOTHING": 0.50,
+    "AUTO_V2_MASK_SMOOTHING_MM": 0.0,
     "HOLLOW_THICKNESS_MM": 3.0,
     "AUTO_V2_DISPLAY_SMOOTHING": 0.60,
 }

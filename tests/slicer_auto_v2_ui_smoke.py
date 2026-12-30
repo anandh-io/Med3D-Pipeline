@@ -38,6 +38,7 @@ try:
         assert panel.fields["HU_MIN"].enabled == (mode != 1)
         assert panel.configRows["HOLLOW_THICKNESS_MM"][1].isHidden()
         assert not panel.configRows["SKIN_LAYER_VOXELS"][1].isHidden()
+        assert panel.configRows["AUTO_V2_MASK_SMOOTHING_MM"][1].isHidden() == (mode != 2)
         assert panel.configRows["CLOSING_MM"][1].isHidden() == (mode == 2)
         assert panel.configRows["POSTERIOR_CUT_DEPTH_MM"][1].isHidden() == (mode == 1)
     combo.currentIndex = 0
@@ -53,11 +54,14 @@ try:
     assert panel.values()["HU_MIN"] == -480
     assert panel.values()["SKIN_LAYER_VOXELS"] == 1
     panel.fields["SKIN_LAYER_VOXELS"].value = 2
+    assert panel.values()["AUTO_V2_MASK_SMOOTHING_MM"] == 0.0
+    panel.fields["AUTO_V2_MASK_SMOOTHING_MM"].value = 2.5
     panel.fields["AUTO_V2_JOINT_SMOOTHING"].value = 0.35
     combo.currentIndex = 2
     combo.currentIndex = 1
     assert panel.values()["SKIN_LAYER_VOXELS"] == 2
     assert panel.values()["AUTO_V2_JOINT_SMOOTHING"] == 0.35
+    assert panel.values()["AUTO_V2_MASK_SMOOTHING_MM"] == 2.5
     print("AUTO_V2_UI_CHOICES_RELATED_FIELDS_AND_VALUES_PASSED", flush=True)
     panel.deleteLater()
     slicer.app.processEvents()

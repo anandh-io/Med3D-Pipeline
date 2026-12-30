@@ -64,6 +64,9 @@ def build_configured_script(configuration, module_order=PIPELINE_MODULES):
     constants = {key: value for key, value in effective.items() if key not in PUBLIC_PARAMETERS}
     # Task selection controls execution, not the identity of voxel/model settings.
     identity = {k: v for k, v in effective.items() if k != "tasks"}
+    # Keep previously saved scenes resumable with the new control off.
+    if effective["outer_body"] != 2 or not effective["AUTO_V2_MASK_SMOOTHING_MM"]:
+        identity.pop("AUTO_V2_MASK_SMOOTHING_MM")
     if effective["outer_body"] != 2:
         # New, inactive settings must not invalidate existing legacy results.
         for key in ("AUTO_V2_JOINT_SMOOTHING", "AUTO_V2_DISPLAY_SMOOTHING", "HOLLOW_THICKNESS_MM"):

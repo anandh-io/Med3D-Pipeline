@@ -49,6 +49,8 @@ Cropping changes the context each model sees. Compare contours with full-volume 
 
 Rerun **Body** to apply the contour fit. After opening and joint smoothing, Auto-v2 checks short peaks and dents against nearby CT sections. It can trim a weak edge or a thin external layer separated by air within 3 mm. It can recover one missing voxel when the original body and CT both support it. The inward skin layer is then built on the selected CT grid. An Air-only rerun keeps the saved contour.
 
+For a scan with a repeating immobilisation mask pattern, try **Advanced settings → Body settings → Mask smoothing (mm)** at **2.5** with **Auto-v2** selected. Run **Body** alone and inspect the result before continuing. The default **0** leaves this extra step off. Higher values up to 4 smooth broader ripples. The value controls the smoothing scale, not the skin thickness. This step changes the segmentation before the one-voxel skin is extracted. The CT stays unchanged. Use the same settings when continuing other tasks.
+
 Review the result in all three planes, especially where an immobilisation mask touches the skin. The fit cannot reliably separate materials in direct contact. Some steps remain visible at the original slice spacing.
 
 ### Optional Support model (HaN-Seg CT) for head and neck research

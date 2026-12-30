@@ -32,6 +32,7 @@ from .config import (
     BODY_NAME,
     CLOSING_MM,
     AUTO_V2_JOINT_SMOOTHING,
+    AUTO_V2_MASK_SMOOTHING_MM,
     AUTO_V2_DISPLAY_SMOOTHING,
     BONE_TOOL,
     BONE_TOTALSEG_DEVICE,
@@ -71,6 +72,7 @@ from .body import (
     create_totalsegmentator_outer_body,
     create_fixed_voxel_skin_shell,
     trim_exterior_air,
+    smooth_mask_imprint,
     build_external_body_envelope,
     pack_body_envelope,
     unpack_body_envelope,
@@ -319,6 +321,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
         and node.GetAttribute("SolidBody.OuterBodyMode") == outer_body_mode
         and (outer_body != 2 or (
             node.GetAttribute("SolidBody.AutoV2JointSmoothing") == str(AUTO_V2_JOINT_SMOOTHING)
+            and (node.GetAttribute("SolidBody.MaskSmoothingMm") or "0") == format(AUTO_V2_MASK_SMOOTHING_MM, "g")
             and node.GetAttribute("SolidBody.AutoV2DisplaySmoothing") == str(AUTO_V2_DISPLAY_SMOOTHING)
         ))
         and (node.GetAttribute("SolidBody.PipelineSpeed") or "normal") == speed
@@ -769,6 +772,11 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 )
             else:
                 solid_body_mask = trim_exterior_air(solid_body_mask, ct)
+            if outer_body == 2 and AUTO_V2_MASK_SMOOTHING_MM:
+                updateProgress("Smoothing the 3D body contour before extracting skin...")
+                solid_body_mask = smooth_mask_imprint(
+                    solid_body_mask, ct, largest_body, volume.GetSpacing(), AUTO_V2_MASK_SMOOTHING_MM
+                )
             updateProgress("Reserving %d voxel layer(s) inside the body contour..." % SKIN_LAYER_VOXELS)
             skin_shell = create_fixed_voxel_skin_shell(
                 solid_body_mask, SKIN_LAYER_VOXELS, spacing_xyz=volume.GetSpacing()
@@ -787,6 +795,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             segmentation.SetAttribute("SolidBody.SkinThicknessMm", None)
             segmentation.SetAttribute("SolidBody.SkinCloseRadiusMm", str(SKIN_OPENING_CLOSE_RADIUS_MM))
             if outer_body == 2:
+                segmentation.SetAttribute("SolidBody.MaskSmoothingMm", format(AUTO_V2_MASK_SMOOTHING_MM, "g"))
                 segmentation.SetAttribute("SolidBody.AutoV2JointSmoothing", str(AUTO_V2_JOINT_SMOOTHING))
                 segmentation.SetAttribute("SolidBody.AutoV2DisplaySmoothing", str(AUTO_V2_DISPLAY_SMOOTHING))
                 segmentation.GetSegmentation().SetConversionParameter(
@@ -880,8 +889,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
         if outer_body in (0, 2):
             print("POSTERIOR_CUT_DEPTH_MM = %.1f mm; RAS Y cut plane = %.2f mm" % (POSTERIOR_CUT_DEPTH_MM, cut_plane_ras_y))
         if outer_body == 2:
-            print("Auto-v2: Opening %.1f mm; Joint smoothing %.2f; no Closing/Gaussian; skin %d voxel layer(s); display smoothing %.2f" %
-                  (OPENING_MM, AUTO_V2_JOINT_SMOOTHING, SKIN_LAYER_VOXELS, AUTO_V2_DISPLAY_SMOOTHING))
+            print("Auto-v2: Opening %.1f mm; Joint smoothing %.2f; Mask smoothing %.2f mm; skin %d voxel layer(s); display smoothing %.2f" %
+                  (OPENING_MM, AUTO_V2_JOINT_SMOOTHING, AUTO_V2_MASK_SMOOTHING_MM, SKIN_LAYER_VOXELS, AUTO_V2_DISPLAY_SMOOTHING))
         else:
             print("Opening %.1f mm; Closing %.1f mm; Gaussian sigma %.1f mm; skin %d voxel layer(s)" %
                   (OPENING_MM, CLOSING_MM, GAUSSIAN_SIGMA_MM, SKIN_LAYER_VOXELS))

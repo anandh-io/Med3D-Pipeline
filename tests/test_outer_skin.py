@@ -211,6 +211,53 @@ class OuterSkinTests(unittest.TestCase):
         self.assertFalse(((after ^ before) & (before == expected)).any())
         self.assertTrue(after[:, 48, 48].all())
 
+    def test_repeating_mask_ridges_with_and_without_a_visible_gap(self):
+        np = self.np
+        from scipy import ndimage as ndi
+        z, y, x = np.ogrid[:68, :112, :112]
+        radius = 36 + 4 * np.cos(z / 13.)
+        angle = np.arctan2(y - 56, x - 56) * 36
+        mesh = np.cos(angle * .89 + z * 1.3) + np.cos(angle * .89 - z * 1.3) > .35
+        for pitch in (.921875, 1.111328):
+            spacing = (pitch, pitch, 2.5)
+            distance = pitch * np.hypot(x - 56, y - 56)
+            truth = distance <= radius
+            candidate = distance <= radius + mesh * 1.9
+            for gap in (0, .65):
+                ct = np.where(truth | (candidate & (distance >= radius + gap)), 40, -1000)
+                original = ct.copy()
+                fitted = self.body.smooth_mask_imprint(candidate, ct, candidate, spacing, 2.5)
+                self.assertLess((fitted & ~truth).sum(), 0.6 * (candidate & ~truth).sum())
+                self.assertLess((truth & ~fitted).sum(), .01 * truth.sum())
+                self.assertEqual(ndi.label(fitted)[1], 1)
+                self.assertTrue(fitted[:, 56, 56].all())
+                np.testing.assert_array_equal(original, ct)
+                np.testing.assert_array_equal(candidate, distance <= radius + mesh * 1.9)
+
+    def test_mask_smoothing_preserves_air_gaps_and_dense_edges(self):
+        np = self.np
+        body = np.zeros((38, 64, 64), bool)
+        body[:, 8:56, 8:56] = True
+        body[15:23, :24, 28:36] = False
+        body[31:34, 6:8, 21:42] = True
+        ct = np.where(body, 5, -1000)
+        ct[31:34, 6:8, 21:42] = 800
+        ct[:, 30:35, 26:39] = -900
+        fitted = self.body.smooth_mask_imprint(body, ct, body, (1, 1, 2.5), 3)
+        self.assertFalse(fitted[15:23, :24, 28:36].any())
+        self.assertTrue(fitted[31:34, 6:8, 21:42].all())
+        self.assertTrue(fitted[:, 30:35, 26:39].all())
+
+    def test_mask_smoothing_zero_is_exact_and_invalid_inputs_fail(self):
+        mask = self.np.ones((8, 16, 16), bool)
+        fit = self.body.smooth_mask_imprint
+        self.assertIs(fit(mask, mask, mask, (1, 1, 2), 0), mask)
+        for sigma in (-1, 5, float("nan")):
+            with self.assertRaises(ValueError):
+                fit(mask, mask, mask, (1, 1, 2), sigma)
+        with self.assertRaises(ValueError):
+            fit(mask, mask, mask, (0, 1, 2), 2.5)
+
     def test_cropped_scan_does_not_turn_the_entire_end_slice_into_skin(self):
         mask = self.np.zeros((8, 9, 9), dtype=bool)
         mask[:, 1:8, 1:8] = True

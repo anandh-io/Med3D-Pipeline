@@ -100,6 +100,7 @@ NUMERIC_RANGES = {
     "HU_MIN": (-2000, 1000, 1),
     "POSTERIOR_CUT_DEPTH_MM": (0, 500, 1),
     "AUTO_V2_JOINT_SMOOTHING": (0, 1, 0.1),
+    "AUTO_V2_MASK_SMOOTHING_MM": (0, 4, 0.5),
     "AUTO_V2_DISPLAY_SMOOTHING": (0, 1, 0.1),
     "HOLLOW_THICKNESS_MM": (0.1, 30, 0.1),
     "OPENING_MM": (0, 30, 0.1),
@@ -393,6 +394,7 @@ class Panel(qt.QWidget):
         labels = {"target": "Reference CT", "speed": "Processing quality",
                   "HU_MIN": "HU min", "POSTERIOR_CUT_DEPTH_MM": "Posterior cut (mm)",
                   "AUTO_V2_JOINT_SMOOTHING": "Joint smoothing",
+                  "AUTO_V2_MASK_SMOOTHING_MM": "Mask smoothing (mm)",
                   "AUTO_V2_DISPLAY_SMOOTHING": "3D smoothing",
                   "HOLLOW_THICKNESS_MM": "Shell thickness (mm)",
                   "OPENING_MM": "Opening (mm)", "CLOSING_MM": "Closing (mm)",
@@ -1510,6 +1512,7 @@ class Panel(qt.QWidget):
             "HU_MIN": mode in (0, 2),
             "POSTERIOR_CUT_DEPTH_MM": mode in (0, 2),
             "AUTO_V2_JOINT_SMOOTHING": mode == 2,
+            "AUTO_V2_MASK_SMOOTHING_MM": mode == 2,
             "AUTO_V2_DISPLAY_SMOOTHING": mode == 2,
             "HOLLOW_THICKNESS_MM": False,  # Legacy field kept for saved configurations.
             "CLOSING_MM": mode != 2,
@@ -1576,8 +1579,8 @@ class Panel(qt.QWidget):
                 raise ValueError("Settings use a different schema version")
             values = document["configuration"]
             if isinstance(values, dict):
-                # Older settings files may predate these Inference options.
-                for key in ("HANSEG_CT", "HANSEG_BODY_CROP", "TS_BODY_CROP", "REFERENCE_LABELS"):
+                # Older settings files may predate these options.
+                for key in ("HANSEG_CT", "HANSEG_BODY_CROP", "TS_BODY_CROP", "REFERENCE_LABELS", "AUTO_V2_MASK_SMOOTHING_MM"):
                     if key in fields:
                         values.setdefault(key, fields[key]["default"])
             if not isinstance(values, dict) or set(values) != set(fields):

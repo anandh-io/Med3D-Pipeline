@@ -21,6 +21,7 @@ try:
     parameters = editor.mrmlSegmentEditorNode()
     parameters.SetMasterVolumeIntensityMask(True)
     parameters.SetMasterVolumeIntensityMaskRange(1000, 2000)
+    p.AUTO_V2_MASK_SMOOTHING_MM = 2.5
     errors = []
     effects = []
     actual_effect = p.apply_segment_editor_effect
@@ -42,6 +43,7 @@ try:
     assert not parameters.GetMasterVolumeIntensityMask()
     assert solid[15, 18, 18], "Internal slice cavity was not filled"
     assert [e[1].get("SmoothingMethod", e[0]) for e in effects] == ["MORPHOLOGICAL_OPENING", "JOINT_TAUBIN"], effects
+    assert node.GetAttribute("SolidBody.MaskSmoothingMm") == "2.5"
     assert node.GetAttribute("SolidBody.SkinMode") == "voxels"
     assert node.GetAttribute("SolidBody.SkinDirection") == "inward"
     assert node.GetAttribute("SolidBody.SkinProfile") == "ct-surface-v3"

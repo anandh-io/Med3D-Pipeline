@@ -161,6 +161,140 @@ def refine_auto_v2_surface(body, ct, original, spacing_xyz):
     return result
 
 
+def smooth_mask_imprint(body, ct, original, spacing_xyz, sigma_mm):
+    """Suppress repeating mesh ridges on the filled body, before shell extraction.
+
+    Gaussian occupancy uses physical distances in all three axes. Sigma controls
+    the scale of the ripples, independently of the 2.5 mm inward movement limit.
+    Never filter a one-voxel skin label or modify the source CT.
+    """
+    spacing = np.asarray(spacing_xyz, dtype=float)
+    if spacing.shape != (3,) or not np.isfinite(spacing).all() or (spacing <= 0).any():
+        raise ValueError("Mask smoothing requires positive finite CT spacing.")
+    if body.ndim != 3 or body.shape != ct.shape or body.shape != original.shape:
+        raise ValueError("Mask smoothing requires matching CT and body grids.")
+    if not 0 <= sigma_mm <= 4:
+        raise ValueError("Mask smoothing must be between 0 and 4 mm.")
+    if not sigma_mm:
+        return body
+    spacing = spacing[::-1]
+    sigma = sigma_mm / spacing
+    # Match the filter radius across slabs. Nearest padding continues cropped
+    # surfaces through the scan limits instead of rounding the cut ends.
+    halo = int(3 * sigma[0] + 0.5)
+    target = np.empty_like(body, dtype=bool)
+    for first in range(0, len(body), 32):
+        last = min(len(body), first + 32)
+        lo, hi = max(0, first - halo), min(len(body), last + halo)
+        occupancy = ndi.gaussian_filter(body[lo:hi], sigma, output=np.float32,
+                                        mode="nearest", truncate=3.0)
+        target[first:last] = occupancy[first-lo:last-lo] >= 0.52
+        del occupancy
+
+    # Only move a boundary towards an intact, CT-backed part of the smoothed
+    # interior. Test opposite rays on the unchanged grid, never propagate a
+    # change from one voxel to the next. This also protects thin projections.
+    result = body.copy()
+    for first in range(0, len(body), 32):
+        block = slice(first, first + 32)
+        points = np.array(np.nonzero(body[block] ^ target[block]))
+        points[0] += first
+        index = tuple(points)
+        inside = body[index]
+        recover = ~inside & original[index] & (ct[index] > -150)
+        trim = inside & (ct[index] < 300)
+        allowed = np.zeros(len(inside), dtype=bool)
+        for axis, pitch in enumerate(spacing):
+            depth = min(int(2.5 / pitch), body.shape[axis] - 1)
+            if not depth:
+                continue
+            for sign in (-1, 1):
+                outside = np.zeros_like(inside)
+                supported = np.zeros_like(inside)
+                clear = np.ones_like(inside)
+                for n in range(1, depth + 1):
+                    offset = sign * n
+                    near = list(index)
+                    near[axis] = np.clip(points[axis] + offset, 0, body.shape[axis] - 1)
+                    near = tuple(near)
+                    firm = body[near] & target[near] & (ct[near] > -150)
+                    if n == 1 and pitch <= 1.5:
+                        allowed |= recover & firm
+                    supported |= firm
+                    far = list(index)
+                    far[axis] = np.clip(points[axis] - offset, 0, body.shape[axis] - 1)
+                    far = tuple(far)
+                    # Never peel a buried voxel through a retained dense edge.
+                    outside |= clear & ~body[far]
+                    clear &= ~target[far] & (ct[far] < 300)
+                allowed |= trim & outside & supported
+        result[index] = np.where(allowed, ~inside, inside)
+
+    _protect_openings(body, result, spacing)
+    if not _keep_surface_connected(body, result, target, ct, spacing):
+        print("Mask smoothing skipped because the proposed contour split the body.", flush=True)
+        return body
+    print("Auto-v2 mask smoothing %.1f mm: %d contour voxels changed." %
+          (sigma_mm, np.count_nonzero(body ^ result)), flush=True)
+    return result
+
+
+def _protect_openings(body, result, spacing):
+    # Protect the rims of deep openings before the later lip and nostril
+    # checks. A sharp depth jump between adjacent CT rays is unlike shallow
+    # repeating mesh. Keep the original boundary on both sides of the rim.
+    for axis in (1, 2):
+        for sign in (-1, 1):
+            before, after = (np.moveaxis(a, axis, -1)[..., ::sign] for a in (body, result))
+            front = before.argmax(axis=-1).astype(np.int32)
+            rim = np.zeros_like(front, dtype=bool)
+            # Require a recess bounded on both sides. Silhouette tangents
+            # can have large depth gradients without an actual opening.
+            front[front == 0] = before.shape[-1]
+            for dim, pitch in enumerate(spacing[[0, 3-axis]]):
+                span = 2 * int(np.ceil(12 / pitch)) + 1
+                level = ndi.grey_opening(front, size=(span, 1) if dim == 0 else (1, span), mode="nearest")
+                rim |= (front < before.shape[-1]) & ((front - level) * spacing[axis] >= 6)
+            # A single grazing ray through a mesh hole is insufficient.
+            size = np.clip(np.ceil(3.0 / spacing[[0, 3-axis]]).astype(int), 2, 6)
+            rim = ndi.binary_opening(rim, structure=np.ones(size, bool))
+            widths = 2 * np.ceil(4.0 / spacing[[0, 3-axis]]).astype(int) + 1
+            k, j = np.nonzero(ndi.maximum_filter(rim, size=widths))
+            reach = int(2.5 / spacing[axis])
+            for offset in range(-1, reach + 1):
+                point = (k, j, np.clip(front[k, j] + offset, 0, before.shape[-1] - 1))
+                after[point] = before[point]
+
+
+def _keep_surface_connected(body, result, target, ct, spacing):
+    # Rounding can leave individual ridge tips diagonally outside the
+    # retained surface. Only remove tiny tips within the same movement limit.
+    # Restore the local attachment instead for protected or larger pieces.
+    islands, count = ndi.label(result)
+    if count > 1:
+        # Bound temporary int64 conversions on high-resolution volumes.
+        sizes = np.zeros(count + 1, dtype=np.int64)
+        for first in range(0, len(body), 16):
+            sizes += np.bincount(islands[first:first+16].ravel(), minlength=count+1)
+        main = int(np.argmax(sizes[1:])) + 1
+        padding = np.ceil(2.5 / spacing).astype(int) + 1
+        for label, box in enumerate(ndi.find_objects(islands), 1):
+            if label == main:
+                continue
+            region = tuple(slice(max(0, s.start - p), s.stop + p) for s, p in zip(box, padding))
+            if sizes[label] * spacing.prod() <= 10:
+                tip = islands[region] == label
+                anchor = (islands[region] == main) & (ct[region] > -150) & target[region]
+                if (anchor.any() and not target[region][tip].any() and (ct[region][tip] < 300).all()
+                        and (ndi.distance_transform_edt(~anchor, sampling=spacing)[tip] <= 2.5).all()):
+                    result[region][tip] = False
+                    continue
+            result[region] |= body[region]
+        del islands
+        count = ndi.label(result)[1]
+    return count == 1
+
+
 def skin_neighborhood(spacing):
     # Faces cover thin tips. Edges bridge the stair steps on sloping surfaces.
     # A corner-only contact is half a voxel diagonal from the center. Reserve

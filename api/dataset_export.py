@@ -402,8 +402,12 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
         names = [seg.GetNthSegment(i).GetName() for i in range(seg.GetNumberOfSegments())]
         if len(names) != len(set(names)):
             raise ValueError("Duplicate segment names; class mapping would be ambiguous.")
-        # Support and optional RTSTRUCT GTV remain auxiliary scene segments,
-        # not HAN3D training classes.
+        # Exclude only the generated reference. Older datasets can have a
+        # real Lips class with its own training ID, which must stay intact.
+        scene_names = set(names)
+        reference_id = segmentation.GetAttribute("SolidBody.LipsReferenceID")
+        if reference_id:
+            names = [name for name in names if seg.GetSegmentIdBySegmentName(name) != reference_id]
         if (set(names) & set(NECK_CLASSES)) - set(labels):
             raise ValueError("This dataset predates ThyroidCartilage and Hyoid. Select a new dataset folder to preserve the existing class IDs.")
         # A legacy scene still stores trachea voxels under Air. Never mix
@@ -461,7 +465,7 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
             candidates.setdefault(name, value)
         for name, value in candidates.items():
             segment_id = seg.GetSegmentIdBySegmentName(name)
-            if not value or not segment_id:
+            if not value or not segment_id or segment_id == reference_id:
                 continue
             if name in ("Support", "GTV") or not display.GetSegmentVisibility(segment_id):
                 continue
@@ -535,7 +539,7 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
         return {"elapsed_seconds": elapsed, "timings_seconds": timings,
                 "patient": patient, "files": [str(p) for p in paths], "numTraining": metadata["numTraining"],
                 "action": "Updated" if update else "Created", "dataset_json": str(dataset / "dataset.json"),
-                "included_segments": included, "excluded_segments": sorted(set(names) - set(included))}
+                "included_segments": included, "excluded_segments": sorted(scene_names - set(included))}
     finally:
         if staging is not None:
             if list(staging.glob("backup_*")):

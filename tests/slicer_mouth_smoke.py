@@ -30,6 +30,8 @@ def run():
     support_labels[18:20, 90:94, 34:66] = 23
     support_labels[13:18, 78:90, 44:56] = 7
     support_labels[8, 12:14, 15:17] = 23  # remote fleck is visible only in the raw overlay
+    bed = np.zeros_like(domain)
+    bed[:, :2, :] = True
     general = np.zeros_like(support_labels)
     general[7:12, 20:40, 20:40] = 1
 
@@ -43,17 +45,26 @@ def run():
         return slicer.util.arrayFromSegmentBinaryLabelmap(node, sid, ct).astype(bool)
 
     def main_node():
-        nodes = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")
-        assert len(nodes) == 2
-        main, = [n for n in nodes if not n.GetAttribute("SolidBody.ReferenceOnly")]
-        reference = main.GetNodeReference("SolidBody.LipsReference")
-        assert reference and reference.GetAttribute("SolidBody.ReferenceOnly") == "Lips"
-        assert reference.GetDisplayNode().GetVisibility2DOutline()
-        np.testing.assert_array_equal(read(reference, "Lips"), support_labels == 23)
+        main, = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")
+        assert not main.GetNodeReference("SolidBody.LipsReference")
         return main
 
-    def check(node):
-        assert not node.GetSegmentation().GetSegmentIdBySegmentName("Lips")
+    def check(node, references=False):
+        assert node.GetID() == main_node().GetID()
+        seg = node.GetSegmentation()
+        for name in ("Support", "Lips"):
+            sid = seg.GetSegmentIdBySegmentName(name)
+            assert bool(sid) == references, name
+            if references:
+                assert node.GetDisplayNode().GetSegmentVisibility(sid)
+                expected = support_labels == 23 if name == "Lips" else bed
+                np.testing.assert_array_equal(read(node, name), expected)
+                if name == "Lips":
+                    assert node.GetAttribute("SolidBody.LipsReferenceID") == sid
+        if not references:
+            assert not node.GetAttribute("SolidBody.LipsReferenceID")
+            stored = p.unpack_body_envelope(node.GetAttribute("SolidBody.SupportEnvelope"), image.shape)
+            np.testing.assert_array_equal(stored, bed)
         record = json.loads(node.GetAttribute("SolidBody.MouthClosure"))
         skin, air = read(node, "Body"), read(node, "Air")
         interior = p.unpack_body_envelope(node.GetAttribute("SolidBody.SolidEnvelope"), image.shape)
@@ -83,7 +94,7 @@ def run():
                         validate_original_ct=lambda *a, **kw: image,
                         tasks=["body", "tissues", "air"], BONE_TOOL="core",
                         HANSEG_CT=True, TS_CPU_ONLY=True, TS_BODY_CROP=False,
-                        create_auto_v2_outer_body=lambda *a, **kw: (domain.copy(), np.zeros_like(domain), 0.0),
+                        create_auto_v2_outer_body=lambda *a, **kw: (domain.copy(), bed.copy(), 0.0),
                         apply_segment_editor_effect=lambda *a, **kw: None,
                         confirm_continue_stop=lambda *a: True, _brainstem_available=lambda: False,
                         run_total_task=predict, create_bone_from_totalsegmentator=lambda *a, **kw: None), \
@@ -95,10 +106,12 @@ def run():
         p.run_pipeline(outer_body=2)
         node = main_node()
         check(node)
-        # An Air-only update should reuse the virtual boundary, without inference.
-        with patch.object(p, "tasks", ["air"]):
+        # An Air-only update must not use reference masks as voxel owners.
+        with patch.object(p, "tasks", ["air"]), patch.object(p, "REFERENCE_LABELS", True):
             p.run_pipeline(outer_body=2)
-        check(node)
+            check(node, references=True)
+            p.run_pipeline(outer_body=2)
+            check(node, references=True)
         model.assert_called_once()
         with tempfile.TemporaryDirectory() as folder:
             bundle = str(Path(folder) / "synthetic.mrb")
@@ -108,7 +121,37 @@ def run():
             node = main_node()
             ct, = [n for n in slicer.util.getNodesByClass("vtkMRMLScalarVolumeNode")
                    if n.GetName() == "SyntheticMouth"]
+            check(node, references=True)
+            with patch.object(p, "tasks", ["air"]):
+                p.run_pipeline(outer_body=2)
+                check(node)
+            # Reload with both references absent, then restore them from
+            # compact scene data without a second Support model run.
+            assert slicer.util.saveScene(bundle)
+            slicer.mrmlScene.Clear(0)
+            assert slicer.util.loadScene(bundle)
+            node = main_node()
+            ct, = [n for n in slicer.util.getNodesByClass("vtkMRMLScalarVolumeNode")
+                   if n.GetName() == "SyntheticMouth"]
             check(node)
+            with patch.object(p, "tasks", ["air"]), patch.object(p, "REFERENCE_LABELS", True):
+                p.run_pipeline(outer_body=2)
+                check(node, references=True)
+            # Migrate a scene with the previous separate Lips overlay.
+            seg = node.GetSegmentation()
+            seg.RemoveSegment(node.GetAttribute("SolidBody.LipsReferenceID"))
+            node.SetAttribute("SolidBody.LipsReferenceID", None)
+            legacy = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "Lips (reference)")
+            legacy.SetReferenceImageGeometryParameterFromVolumeNode(ct)
+            legacy.CreateDefaultDisplayNodes()
+            legacy.SetAttribute("SolidBody.ReferenceOnly", "Lips")
+            node.SetNodeReferenceID("SolidBody.LipsReference", legacy.GetID())
+            sid = legacy.GetSegmentation().AddEmptySegment("Lips", "Lips")
+            slicer.util.updateSegmentBinaryLabelmapFromArray((support_labels == 23).astype(np.uint8), legacy, sid, ct)
+            with patch.object(p, "tasks", ["air"]), patch.object(p, "REFERENCE_LABELS", True):
+                p.run_pipeline(outer_body=2)
+                check(node, references=True)
+            model.assert_called_once()
         # A shortened Air extent must roll back the entire proposed patch.
         slicer.mrmlScene.Clear(0)
         ct = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLScalarVolumeNode", "SyntheticMouth")
@@ -139,7 +182,10 @@ def run():
         image[24, 83, 56] = 50
         slicer.util.updateVolumeFromArray(ct, image)
         model.return_value = (support_labels, {"actions": {}, "warnings": []})
-        p.run_pipeline(outer_body=2)
+        with patch.object(p, "REFERENCE_LABELS", True):
+            p.run_pipeline(outer_body=2)
+        np.testing.assert_array_equal(read(node, "Lips"), support_labels == 23)
+        np.testing.assert_array_equal(read(node, "Support"), bed)
         assert node.GetAttribute("SolidBody.MouthClosure")
         assert not node.GetAttribute("SolidBody.NasalClosure")
         assert not read(node, "Body")[23:26, 93, 40:47].any()

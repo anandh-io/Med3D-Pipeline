@@ -38,6 +38,7 @@ HANSEG_CT = True  # Isolated Support model for Tissues. Requires Check deps setu
 TS_BODY_CROP = True  # Adaptive crop for compatible multilabel inference.
 HANSEG_BODY_CROP = True  # Reuse the adaptive Body crop for the Support model.
 TS_CPU_ONLY = False
+REFERENCE_LABELS = False  # Optional Support and Lips segments for review.
 TS_GROUP_NAMES = ["Brain", "SpinalCord", "Thyroid", "Oesophagus", "Trachea"]
 # ---------------------------------------------------------------------------
 SEGMENTATION_NAME = "SolidBody"

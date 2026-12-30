@@ -12,16 +12,23 @@ try:
     class Host:
         pass
     panel = ns["create_panel"](Host())
-    inference = ("HANSEG_CT", "HANSEG_BODY_CROP", "TS_BODY_CROP")
-    assert all(panel.fields[name].checked for name in inference)
-    assert not panel.fields["TS_CPU_ONLY"].checked
-    saved = panel.values()
-    saved.update(dict.fromkeys(inference, False))
-    panel.set_values(saved)
-    assert not any(panel.values()[name] for name in inference)
+    inference = [key for key in panel.configRows
+                 if ns["METADATA"]["configuration_schema"]["properties"][key]["x-ui"]["section"] == "inference"]
+    assert [panel.configRows[name][0].text for name in inference] == ["CT Cropped", "CPU", "Reference labels"]
+    assert [panel.fields[key].checked for key in inference] == [True, False, False]
+    assert panel.values()["HANSEG_CT"] and panel.values()["HANSEG_BODY_CROP"]
+    for key in inference:
+        panel.fields[key].checked = not panel.fields[key].checked
+    changed = panel.values()
+    assert changed["TS_CPU_ONLY"] and changed["BONE_TOTALSEG_DEVICE"] == "cpu"
+    assert changed["REFERENCE_LABELS"] and changed["HANSEG_CT"]
+    assert not changed["TS_BODY_CROP"] and not changed["HANSEG_BODY_CROP"]
     panel.reset()
-    assert all(panel.values()[name] for name in inference)
-    assert panel.fields["HANSEG_BODY_CROP"].enabled
+    assert [panel.fields[key].checked for key in inference] == [True, False, False]
+    assert panel.values()["BONE_TOTALSEG_DEVICE"] == "gpu"
+    panel.set_values(changed)
+    assert panel.values()["REFERENCE_LABELS"]
+    panel.reset()
     print("INFERENCE_DEFAULTS_AND_RESET_PASSED", flush=True)
     combo = panel.fields["outer_body"]
     assert [combo.itemText(i) for i in range(combo.count)] == ["Auto-v1", "Auto-v2", "Model-v1"]

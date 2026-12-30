@@ -33,7 +33,13 @@ Choose **STLs** for individual 3D surfaces or **Dataset** for paired CT and labe
 
 Pipeline can run up to two independent predictions on a compatible NVIDIA GPU. It checks free GPU and system memory first. Set the environment variable **MED3D_GPU_WORKERS=1** before starting Slicer to run one prediction at a time. CPU inference remains available without CUDA. MOOSE runs separately. While another model runs, the pipeline can check completed outputs and assemble label masks. Final ownership still follows the configured priority order. Slicer reads back the stored labels for verification.
 
-Under **Advanced settings → Inference**, **TotalSegmentator Body crop (preview)** and **Support model Body crop (preview)** are both checked by default. You can turn either crop off independently. With both enabled, the models share one temporary CT for the run. This applies to the general and specialist TotalSegmentator tasks in Bone and Tissues. The outer Body calculation, MOOSE and standalone Air runs use the full CT.
+Open **Advanced settings → Inference** to choose how to run the models.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| CT Cropped | On | Shares a cropped CT between compatible TotalSegmentator tasks and the Support model. Outer Body, MOOSE and standalone Air use the full CT. |
+| CPU | Off | Forces CPU inference for all models when selected. Leave it off to use an available GPU. |
+| Reference labels | Off | Adds **Support** and **Lips** to the main segmentation tree for inspection. Neither reference changes the training label map or STL selection. |
 
 The crop retains all slices, original voxel spacing and a 30 mm margin around Body and any dense voxels outside the shell, excluding identified bed support. It expands to include unexpected tissue and uses the full CT if the shell is unreliable or less than 10% of the area would be saved. Predictions are checked and returned to the original CT grid. If an output is empty, fails the geometry or label checks, or touches an artificial edge, that model retries on the full CT.
 
@@ -44,8 +50,8 @@ Cropping changes the context each model sees. Compare contours with full-volume 
 Use the [MIC-DKFZ model](https://huggingface.co/MIC-DKFZ/nnUNet_hanseg-ct) under its **CC BY-NC 4.0** licence. The model weights have separate terms from the suite code. Cite nnU-Net and the [HaN-Seg dataset](https://doi.org/10.1002/mp.16197) in research using these predictions.
 
 1. Use the API built from this revision. Reload Pipeline and click **Check deps**. Select **Support model (optional)**. Choose **Use NVIDIA GPU** for a compatible NVIDIA driver, or leave it unchecked for CPU. Click **Install**. On a fresh Windows workstation the installer downloads a private Python 3.13 runtime, packages and the pinned weights under `%USERPROFILE%/.med3d`. The GPU download is several GB. You do not need a separate Python installation or a source checkout. Check deps verifies the installed worker and weights locally.
-2. Select **Body**, **Tissues** and **Air + Trachea**, then check **Advanced settings → Inference**. **Support model** is on by default. Turn it off if you want to run without the optional worker. **Reset defaults** restores the Support model and both Body crop options. If you skip Tissues, the worker does not run.
-3. The worker runs locally and can overlap with the general TotalSegmentator task when resources allow. GPU inference uses system RAM to combine overlapping predictions. The popup counts completed patches and estimates the time left for that pass. Restoring labels and later tasks take additional time. **CPU only** requests CPU for this model too. The worker falls back to CPU if CUDA is unavailable or runs out of memory.
+2. Select **Body**, **Tissues** and **Air + Trachea**. Tissues runs the Support model by default, even when the reference labels are hidden. **Reset defaults** restores these inference settings. If you skip Tissues, the worker does not run.
+3. The worker runs locally and can overlap with the general TotalSegmentator task when resources allow. GPU inference uses system RAM to combine overlapping predictions. The popup counts completed patches and estimates the time left for that pass. Restoring labels and later tasks take additional time. **CPU** requests CPU for this model too. The worker falls back to CPU if CUDA is unavailable or runs out of memory.
 4. Review all contours and patient sides on the original CT before use. Check the parotids, carotid bifurcations, cochleae and optic chiasm carefully. The oral cavity is a composite region and cannot isolate the tongue or define a uniform simulation material. The segmentation node records decisions under `SolidBody.HaNSegReview`.
 5. Use a **new dataset folder** for exports without Lips. IDs 1–32 stay reserved. IDs 33–37 are Glottis, Larynx_SG, Pituitary, BuccalMucosa and Cavity_Oral. Older datasets with Lips keep their existing IDs and cannot be mixed with the new mapping. Check `dataset.json` for the exact mapping.
 
@@ -53,9 +59,9 @@ The carotid merge adds only adjacent voxels in slices with same-side agreement. 
 
 ### Virtual closure of the nostrils and mouth
 
-Select **Body**, **Tissues** and **Air + Trachea** together. Keep **Support model** enabled and leave **Inner skin** at one voxel with the default Air clearance. At the Air checkpoint, Continue checks the nostrils and mouth independently. The pipeline reuses the Support model prediction and leaves the original CT unchanged.
+Select **Body**, **Tissues** and **Air + Trachea** together. Leave **Inner skin** at one voxel with the default Air clearance. At the Air checkpoint, Continue checks the nostrils and mouth independently. The pipeline reuses the Support model prediction and leaves the original CT unchanged.
 
-Open **Editor → Results / Data hierarchy** and use the eye beside **Lips (reference)** to inspect the pink contour. This separate overlay shows the raw prediction, including any stray fragments. The closure check ignores small, disconnected outliers when the main prediction is clear. The overlay is saved in the scene and stays outside the training labelmap and STL selection.
+To see the reference masks, enable **Reference labels** before clicking **Apply**. Under **Editor → Results / Data hierarchy**, expand the main segmentation and use the eye beside **Support** or **Lips**. Support comes from the Body step. Lips shows the raw prediction from Tissues, including any stray fragments. The closure check ignores small disconnected outliers when the main prediction is clear. Both references stay out of the training labels. An Air-only rerun can reuse saved reference masks without repeating Tissues.
 
 - **Nostrils** — The pipeline searches just above the upper lip for two separate openings. It checks the shape of the rim and follows low-density air across neighbouring sections, looking from the front and, when necessary, from below. Each entrance gets its own virtual Body surface. The tissue between them stays in place.
 - **Mouth** — A clear gap between supported lip margins can receive a virtual Body surface. A shallow crease or uncertain lip prediction is left alone.

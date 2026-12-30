@@ -147,7 +147,7 @@ def create_manual_outer_body(ct, ijk_to_ras, hu_min, cut_depth_mm):
 
 def create_totalsegmentator_outer_body(
     slicer, volume, array_shape, update_progress, quality,
-    higher_order_resampling=False,
+    higher_order_resampling=False, cpu_only=False,
 ):
     """Create an outer-body mask from TotalSegmentator's CT body task."""
     print(
@@ -185,7 +185,12 @@ def create_totalsegmentator_outer_body(
         widget.ui.outputSegmentationSelector.setCurrentNode(temp_segmentation)
         slicer.app.processEvents()
         getattr(update_progress, "check_cancelled", lambda: None)()
-        widget.onApplyButton()
+        previous_cpu = widget.ui.cpuCheckBox.checked
+        try:
+            widget.ui.cpuCheckBox.checked = cpu_only
+            widget.onApplyButton()
+        finally:
+            widget.ui.cpuCheckBox.checked = previous_cpu
         slicer.app.processEvents()
         getattr(update_progress, "check_cancelled", lambda: None)()
 

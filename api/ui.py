@@ -211,6 +211,7 @@ class Panel(qt.QWidget):
         self.setStyleSheet(UI_STYLE)
         self.host = host
         self.fields = {}
+        self._use_support_model = METADATA["configuration_schema"]["properties"]["HANSEG_CT"]["default"]
         self.requested = None
         root_layout = qt.QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -398,7 +399,6 @@ class Panel(qt.QWidget):
                   "GAUSSIAN_SIGMA_MM": "Gaussian (mm)", "SKIN_LAYER_VOXELS": "Inner skin (voxels)",
                   "SKIN_OPENING_CLOSE_RADIUS_MM": "Skin close (mm)",
                   "BONE_TOOL": "Bone tool",
-                  "BONE_TOTALSEG_DEVICE": "Inference device",
                   "BONE_SMOOTHING_KERNEL_MM": "Bone smooth (mm)",
                   "BONE_POSTERIOR_CUT_RAS_Y_MM": "Bone cut (RAS Y)",
                   "AIR_LATERAL_MARGIN_MM": "Lateral margin (mm)",
@@ -407,10 +407,9 @@ class Panel(qt.QWidget):
                   "AIR_LENGTH_FROM_TOP_MM": "Air length (mm)",
                   "AIR_MAX_HU": "Air max HU", "AIR_OPENING_CLOSE_MM": "Air close (mm)",
                   "AIR_MIN_ISLAND_VOXELS": "Min air island", "MIN_ISLAND_VOXELS": "Common min island",
-                  "HANSEG_CT": "Support model",
-                  "HANSEG_BODY_CROP": "Support model Body crop (preview)",
-                  "TS_BODY_CROP": "TotalSegmentator Body crop (preview)",
-                  "TS_CPU_ONLY": "CPU only",
+                  "TS_BODY_CROP": "CT Cropped",
+                  "TS_CPU_ONLY": "CPU",
+                  "REFERENCE_LABELS": "Reference labels",
                   "outer_body": "Outer body", "higher_order_resampling": "Higher-order resampling"}
         choices = {"target": ["Original CT", "Original CT (2.5 alias)", "1 mm interpolated", "0.5 mm interpolated"],
                    "speed": ["Normal", "Fast", "Fastest"],
@@ -420,6 +419,9 @@ class Panel(qt.QWidget):
         self.configRows = {}
         section_forms = {}
         for name, field in METADATA["configuration_schema"]["properties"].items():
+            # Keep the individual API options for older callers and saved presets.
+            if name in ("HANSEG_CT", "HANSEG_BODY_CROP", "BONE_TOTALSEG_DEVICE"):
+                continue
             value = field["default"]
             if name == "tasks":
                 control = TaskSelector(value)
@@ -462,7 +464,10 @@ class Panel(qt.QWidget):
                 control = qt.QLineEdit(value if field["type"] == "string" else json.dumps(value))
                 if isinstance(field["type"], list) and "null" in field["type"]:
                     control.setPlaceholderText("null = disabled")
-            control.toolTip = field.get("description", "")
+            control.toolTip = {
+                "TS_BODY_CROP": "Share a Body-based CT crop between compatible TotalSegmentator and Support model tasks. All slices are retained.",
+                "TS_CPU_ONLY": "Run inference on the CPU, including MOOSE and the Support model. Leave unchecked for automatic GPU selection.",
+            }.get(name, field.get("description", ""))
             control.setMinimumWidth(0)
             control.enabled = not field.get("deprecated", False)
             self.fields[name] = control
@@ -591,7 +596,6 @@ class Panel(qt.QWidget):
         self.opacityTimer.start(150)
         self.operation.connect("currentIndexChanged(int)", self.operation_changed)
         self.fields["outer_body"].connect("currentIndexChanged(int)", self.update_dependencies)
-        self.fields["HANSEG_CT"].connect("toggled(bool)", self.update_dependencies)
         self.operation_changed()
         self.update_dependencies()
         if self.input.currentNode() is None and self.input.nodeCount > 0:
@@ -837,7 +841,12 @@ class Panel(qt.QWidget):
                 raise RuntimeError("Could not build 3D surfaces for STL export.")
             ids = vtk.vtkStringArray()
             segmentation.GetSegmentation().GetSegmentIDs(ids)
-            selected = [ids.GetValue(i) for i in range(ids.GetNumberOfValues())]
+            reference_id = segmentation.GetAttribute("SolidBody.LipsReferenceID")
+            support_id = segmentation.GetSegmentation().GetSegmentIdBySegmentName("Support")
+            selected = [ids.GetValue(i) for i in range(ids.GetNumberOfValues())
+                        if ids.GetValue(i) not in (reference_id, support_id)]
+            if not selected:
+                raise RuntimeError("No anatomical segments are available for STL export.")
             out_dir = Path(folder) / "STLs"
             out_dir.mkdir(parents=True, exist_ok=True)
             logic = slicer.modules.segmentations.logic()
@@ -944,12 +953,11 @@ class Panel(qt.QWidget):
             include = qt.QCheckBox("Support model (optional)")
             include.toolTip = ("For non-commercial research only (CC BY-NC 4.0). "
                                "Installs or repairs the model and its private runtime.")
-            include.checked = bool(self.fields["HANSEG_CT"].checked)
+            include.checked = self._use_support_model or self.fields["REFERENCE_LABELS"].checked
             options.addWidget(include)
             cuda = qt.QCheckBox("Use NVIDIA GPU")
             cuda.toolTip = "Downloads several GB for CUDA 12.8. Leave unchecked for CPU."
-            cuda.checked = bool(shutil.which("nvidia-smi")) and not self.fields["TS_CPU_ONLY"].checked and (
-                self.fields["BONE_TOTALSEG_DEVICE"].currentIndex == 0)
+            cuda.checked = bool(shutil.which("nvidia-smi")) and not self.fields["TS_CPU_ONLY"].checked
             options.addWidget(cuda)
             layout.addLayout(options)
         buttons = qt.QHBoxLayout()
@@ -1499,7 +1507,6 @@ class Panel(qt.QWidget):
                 self._set_field_value(key, value)
         self._body_mode = mode
         applicable = {
-            "HANSEG_BODY_CROP": bool(self.fields["HANSEG_CT"].checked),
             "HU_MIN": mode in (0, 2),
             "POSTERIOR_CUT_DEPTH_MM": mode in (0, 2),
             "AUTO_V2_JOINT_SMOOTHING": mode == 2,
@@ -1517,8 +1524,15 @@ class Panel(qt.QWidget):
 
     def set_values(self, values):
         self._loading_body_values = True
+        self._use_support_model = values["HANSEG_CT"]
         for name, field in METADATA["configuration_schema"]["properties"].items():
+            if name not in self.fields:
+                continue
             value = values[name]
+            if name == "TS_BODY_CROP":
+                value = value and (not self._use_support_model or values["HANSEG_BODY_CROP"])
+            elif name == "TS_CPU_ONLY":
+                value = value or values["BONE_TOTALSEG_DEVICE"] == "cpu"
             control = self.fields[name]
             if name == "tasks":
                 control.set_tasks(value)
@@ -1563,7 +1577,7 @@ class Panel(qt.QWidget):
             values = document["configuration"]
             if isinstance(values, dict):
                 # Older settings files may predate these Inference options.
-                for key in ("HANSEG_CT", "HANSEG_BODY_CROP", "TS_BODY_CROP"):
+                for key in ("HANSEG_CT", "HANSEG_BODY_CROP", "TS_BODY_CROP", "REFERENCE_LABELS"):
                     if key in fields:
                         values.setdefault(key, fields[key]["default"])
             if not isinstance(values, dict) or set(values) != set(fields):
@@ -1707,6 +1721,8 @@ class Panel(qt.QWidget):
     def values(self):
         values = {}
         for name, field in METADATA["configuration_schema"]["properties"].items():
+            if name not in self.fields:
+                continue
             control = self.fields[name]
             if name == "tasks" and hasattr(control, "selected_tasks"):
                 value = control.selected_tasks()
@@ -1721,6 +1737,9 @@ class Panel(qt.QWidget):
             else:
                 value = control.text if field["type"] == "string" else json.loads(control.text)
             values[name] = value
+        values["HANSEG_CT"] = self._use_support_model or values["REFERENCE_LABELS"]
+        values["HANSEG_BODY_CROP"] = values["TS_BODY_CROP"]
+        values["BONE_TOTALSEG_DEVICE"] = "cpu" if values["TS_CPU_ONLY"] else "gpu"
         return values
 
     def select_input(self, target):

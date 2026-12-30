@@ -49,6 +49,7 @@ from .config import (
     OPENING_MM,
     POSTERIOR_CUT_DEPTH_MM,
     REMOVED_NAME,
+    REFERENCE_LABELS,
     SEGMENTATION_NAME,
     SEGMENT_COLORS,
     segment_color,
@@ -115,38 +116,65 @@ def _brainstem_mask(slicer, volume, update_progress, higher_order_resampling, ru
         release_prediction(slicer, raw)
 
 
-def _publish_lips_reference(segmentation, volume, packed, shape):
-    """Link the raw prediction as a separate overlay after ownership checks."""
-    role = "SolidBody.LipsReference"
-    previous = segmentation.GetNodeReference(role)
-    reference = None
-    try:
-        if packed.any():
-            reference = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "Lips (reference)")
-            reference.SetAttribute("SolidBody.ReferenceOnly", "Lips")
-            reference.SetReferenceImageGeometryParameterFromVolumeNode(volume)
-            reference.SetAndObserveTransformNodeID(volume.GetTransformNodeID())
-            reference.CreateDefaultDisplayNodes()
-            sid = reference.GetSegmentation().AddEmptySegment("Lips", "Lips", (1., .08, .48))
-            mask = np.unpackbits(packed, count=int(np.prod(shape))).reshape(shape)
-            slicer.util.updateSegmentBinaryLabelmapFromArray(mask, reference, sid, volume)
-            if not np.array_equal(mask, slicer.util.arrayFromSegmentBinaryLabelmap(reference, sid, volume)):
-                raise RuntimeError("Lips reference does not match the Support model prediction.")
-            display = reference.GetDisplayNode()
-            display.SetVisibility3D(False)
-            display.SetOpacity2DFill(0.15)
-            display.SetOpacity2DOutline(1.)
-            display.SetVisibility2DOutline(True)
-        segmentation.SetNodeReferenceID(role, reference.GetID() if reference else None)
-    except Exception:
-        if reference is not None:
-            slicer.mrmlScene.RemoveNode(reference)
-        raise
-    if (previous is not None and previous.GetAttribute("SolidBody.ReferenceOnly") == "Lips"
-            and previous.GetSegmentation().GetNumberOfSegments() == 1
-            and previous.GetSegmentation().GetSegmentIdBySegmentName("Lips")):
-        slicer.mrmlScene.RemoveNode(previous)
-    return reference
+def _add_reference(node, volume, name, mask):
+    """Materialize a review mask on the CT grid, separate from ownership."""
+    segments = node.GetSegmentation()
+    if segments.GetSegmentIdBySegmentName(name):
+        raise RuntimeError("Another segment already uses the reference name " + name)
+    sid = segments.AddEmptySegment(name, name, SEGMENT_COLORS[name])
+    if not sid:
+        raise RuntimeError("Could not create reference segment " + name)
+    if mask.any():
+        slicer.util.updateSegmentBinaryLabelmapFromArray(mask.astype(np.uint8), node, sid, volume)
+        if not np.array_equal(mask, slicer.util.arrayFromSegmentBinaryLabelmap(node, sid, volume)):
+            raise RuntimeError(name + " reference failed CT-grid readback.")
+    return sid
+
+
+def _detach_lips(node, volume):
+    """Keep generated Lips out of all processing, including Air-only reruns."""
+    if node is None:
+        return None
+    sid = node.GetAttribute("SolidBody.LipsReferenceID")
+    segments = node.GetSegmentation()
+    if sid and segments.GetSegment(sid) is not None:
+        if segments.GetSegment(sid).GetName() != "Lips":
+            raise RuntimeError("The generated Lips reference was renamed. Review it before resuming.")
+        mask = slicer.util.arrayFromSegmentBinaryLabelmap(node, sid, volume)
+        node.SetAttribute("SolidBody.LipsEnvelope", pack_body_envelope(mask))
+        segments.RemoveSegment(sid)
+    node.SetAttribute("SolidBody.LipsReferenceID", None)
+
+    # Migrate only the single generated overlay linked by an earlier version.
+    legacy = node.GetNodeReference("SolidBody.LipsReference")
+    if (legacy is not None and legacy.GetAttribute("SolidBody.ReferenceOnly") == "Lips"
+            and legacy.GetSegmentation().GetNumberOfSegments() == 1):
+        old_id = legacy.GetSegmentation().GetSegmentIdBySegmentName("Lips")
+        if old_id:
+            mask = slicer.util.arrayFromSegmentBinaryLabelmap(legacy, old_id, volume)
+            node.SetAttribute("SolidBody.LipsEnvelope", pack_body_envelope(mask))
+            return legacy
+    return None
+
+
+def _finish_references(node, volume, support_id, shape):
+    """Keep resumable masks when the optional review segments are turned off."""
+    display = node.GetDisplayNode()
+    if support_id:
+        if REFERENCE_LABELS:
+            node.SetAttribute("SolidBody.SupportEnvelope", None)
+            display.SetSegmentVisibility(support_id, True)
+            display.SetSegmentVisibility3D(support_id, True)
+        else:
+            mask = slicer.util.arrayFromSegmentBinaryLabelmap(node, support_id, volume)
+            node.SetAttribute("SolidBody.SupportEnvelope", pack_body_envelope(mask))
+            node.GetSegmentation().RemoveSegment(support_id)
+    encoded = node.GetAttribute("SolidBody.LipsEnvelope")
+    if REFERENCE_LABELS and encoded:
+        sid = _add_reference(node, volume, "Lips", unpack_body_envelope(encoded, shape))
+        node.SetAttribute("SolidBody.LipsReferenceID", sid)
+        node.SetAttribute("SolidBody.LipsEnvelope", None)
+        display.SetSegmentVisibility(sid, True)
 
 
 def _body_segment_id(segmentation):
@@ -298,7 +326,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
         and node.GetAttribute("SolidBody.VoxelPriority") in (None, json.dumps(priority))
         and (((node.GetSegmentation().GetSegmentIdBySegmentName(BODY_NAME)
               or node.GetSegmentation().GetSegmentIdBySegmentName("BodyShell"))
-              and node.GetSegmentation().GetSegmentIdBySegmentName(REMOVED_NAME))
+              and (node.GetSegmentation().GetSegmentIdBySegmentName(REMOVED_NAME)
+                   or node.GetAttribute("SolidBody.SupportEnvelope")))
              or node.GetAttribute("SolidBody.PartialWithoutBody") == "true")
     ]
     if len(matching_segmentations) > 1:
@@ -313,7 +342,9 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
     existing_names_for_plan = set()
     if existing_segmentation is not None:
         current = existing_segmentation.GetSegmentation()
-        existing_names_for_plan = {current.GetNthSegment(i).GetName() for i in range(current.GetNumberOfSegments())}
+        reference_id = existing_segmentation.GetAttribute("SolidBody.LipsReferenceID")
+        existing_names_for_plan = {current.GetNthSegment(i).GetName() for i in range(current.GetNumberOfSegments())
+                                   if current.GetNthSegmentID(i) != reference_id}
     tissue_names = [name for name in INTERNAL_LABEL_NAMES if name != "Bone"]
     if HANSEG_CT:
         tissue_names.extend(hanseg.NEW)
@@ -542,6 +573,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                     volume.GetName(),
                 )
             )
+        legacy_lips = _detach_lips(segmentation, volume)
         segmentation_object = None
         body_id = _body_segment_id(segmentation.GetSegmentation()) if segmentation else None
         removed_id = (
@@ -594,6 +626,11 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             solid_body_mask = unpack_body_envelope(
                 segmentation.GetAttribute("SolidBody.SolidEnvelope"), ct.shape
             )
+            if not removed_id:
+                saved_support = unpack_body_envelope(segmentation.GetAttribute("SolidBody.SupportEnvelope"), ct.shape)
+                removed_id = _add_reference(segmentation, volume, REMOVED_NAME, saved_support)
+                segmentation.GetDisplayNode().SetSegmentVisibility(removed_id, False)
+                del saved_support
             saved_cut_plane = segmentation.GetAttribute(
                 "SolidBody.PosteriorCutPlaneRAS_Y"
             )
@@ -607,7 +644,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             if outer_body == 1:
                 largest_body = create_totalsegmentator_outer_body(
                     slicer, volume, ct.shape, updateProgress, body_quality,
-                    higher_order_resampling=higher_order_resampling,
+                    higher_order_resampling=higher_order_resampling, cpu_only=TS_CPU_ONLY,
                 )
                 removed_mask = np.zeros(ct.shape, dtype=bool)
                 cut_plane_ras_y = float("nan")
@@ -799,15 +836,20 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             if count_now == 0:
                 raise RuntimeError("Body is empty. Undo the cut or rerun with a smaller posterior cut depth.")
             moved_to_removed = current_body & ~largest_now
-            previous_removed = slicer.util.arrayFromSegmentBinaryLabelmap(
+            previous_removed = (slicer.util.arrayFromSegmentBinaryLabelmap(
                 current_seg, current_removed_id, volume
-            ).astype(bool)
+            ).astype(bool) if current_removed_id else unpack_body_envelope(
+                current_seg.GetAttribute("SolidBody.SupportEnvelope"), current_body.shape))
             slicer.util.updateSegmentBinaryLabelmapFromArray(
                 largest_now.astype(np.uint8), current_seg, current_body_id, volume
             )
-            slicer.util.updateSegmentBinaryLabelmapFromArray(
-                (previous_removed | moved_to_removed).astype(np.uint8), current_seg, current_removed_id, volume
-            )
+            previous_removed |= moved_to_removed
+            if current_removed_id:
+                slicer.util.updateSegmentBinaryLabelmapFromArray(
+                    previous_removed.astype(np.uint8), current_seg, current_removed_id, volume
+                )
+            else:
+                current_seg.SetAttribute("SolidBody.SupportEnvelope", pack_body_envelope(previous_removed))
             current_seg.CreateClosedSurfaceRepresentation()
             print("Kept Body's largest connected island.")
 
@@ -1323,9 +1365,9 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 hanseg.integrate(hanseg_labels, hanseg_audit, masks.read, put_prediction,
                                  present, protected_names, solid_body_mask,
                                  (ct <= AIR_MAX_HU) | final_body, updateProgress)
-                # Retain only one bit per voxel until the main output is verified.
-                lips_reference = np.packbits(hanseg_labels == hanseg.CODES["Lips"])
-                del hanseg_labels
+                lips = hanseg_labels == hanseg.CODES["Lips"]
+                segmentation.SetAttribute("SolidBody.LipsEnvelope", pack_body_envelope(lips) if lips.any() else None)
+                del lips, hanseg_labels
             _cleanup_orphan_segment_hierarchy_items(slicer)
             finalization_started = time.monotonic()
             body_only_checkpoint = (
@@ -1422,11 +1464,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             display_node.SetOpacity3D(1.0 if outer_body == 2 else 0.30)
             display_node.SetOpacity2DFill(0.35 if outer_body == 2 else 0.30)
             display_node.SetOpacity2DOutline(0.30)
-        support_id = segmentation.GetSegmentation().GetSegmentIdBySegmentName(REMOVED_NAME)
-        if support_id:
-            # Reference-only means excluded from training, not impossible to view.
-            # The general visibility eye still defaults off for Support.
-            display_node.SetSegmentVisibility3D(support_id, True)
+        if not extraction_state["failed"]:
+            _finish_references(segmentation, volume, removed_id, ct.shape)
         slicer.app.processEvents()
         cancellation.check()
 
@@ -1448,9 +1487,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             completion_message += "\nUse Show 3D to build the surface preview."
             if hanseg_audit is not None:
                 completion_message += "\nReview the Support model contours, including left/right orientation."
-                if _publish_lips_reference(segmentation, volume, lips_reference, ct.shape) is not None:
-                    completion_message += "\nToggle Lips (reference) in Editor → Results / Data hierarchy."
-                else:
+                if REFERENCE_LABELS and not segmentation.GetAttribute("SolidBody.LipsReferenceID"):
                     completion_message += "\nThe Support model did not detect Lips."
                 if applied:
                     sites = " and ".join("nostrils" if site == "nasal" else "mouth" for site in applied)
@@ -1458,6 +1495,9 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                                            "before measuring volume or assigning tissue properties.")
                 if hanseg_audit["warnings"]:
                     completion_message += "\nCheck: " + ", ".join(hanseg_audit["warnings"])
+            if legacy_lips is not None:
+                segmentation.SetNodeReferenceID("SolidBody.LipsReference", None)
+                slicer.mrmlScene.RemoveNode(legacy_lips)
             transaction_success = True
             slicer.util.infoDisplay(completion_message, "Segmentation Pipeline Complete")
 

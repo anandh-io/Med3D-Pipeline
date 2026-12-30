@@ -89,7 +89,8 @@ def check_resume():
 
 
 try:
-    check_resume()
+    with patch.object(p, "REFERENCE_LABELS", True):
+        check_resume()
     print("MED3D_SUPPORT_RESUME_PASSED", flush=True)
     slicer.app.exit(0)
 except BaseException:

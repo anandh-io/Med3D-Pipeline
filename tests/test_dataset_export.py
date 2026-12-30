@@ -107,6 +107,25 @@ class DatasetExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Support model mapping"):
             self.export("HN_003")
 
+    def test_visible_reference_segments_do_not_change_training_labels(self):
+        from api.dataset_export import HANSEG_CLASSES, MANUAL_CLASSES
+        self.names.extend((*MANUAL_CLASSES, *HANSEG_CLASSES, "Lips", "Support"))
+        self.segmentation.GetAttribute = lambda key: {
+            "SolidBody.InputVolumeID": "ct", "SolidBody.LipsReferenceID": "Lips",
+        }.get(key)
+        result = self.export()
+        self.assertTrue({"Lips", "Support"}.issubset(result["excluded_segments"]))
+        _, dataset, paths = dataset_paths(self.root, "HN_001")
+        mapping = json.loads((dataset / "dataset.json").read_text())["labels"]
+        self.assertNotIn("Lips", mapping)
+        self.assertNotIn("Support", mapping)
+        self.assertEqual(mapping["Cavity_Oral"], 37)
+        label = self.nib.load(paths[1]).get_fdata().transpose(2, 1, 0)
+        for name in ("Lips", "Support"):
+            self.assertEqual(label.flat[self.names.index(name)], 0)
+        self.names = self.names[:-2]
+        self.export("HN_002")
+
     def test_legacy_lips_schema_stays_isolated(self):
         from api.dataset_export import LEGACY_HANSEG_CLASSES, MANUAL_CLASSES, validate_mapping
         self.names.extend((*MANUAL_CLASSES, *LEGACY_HANSEG_CLASSES))

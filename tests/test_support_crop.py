@@ -9,6 +9,15 @@ from api.configuration import backend_defaults, configuration_hash, resolve_conf
 
 
 class SupportSettingsTests(unittest.TestCase):
+    def test_reference_setting_does_not_fork_pipeline_results(self):
+        defaults = backend_defaults()
+        self.assertFalse(defaults.pop("REFERENCE_LABELS"))
+        expected = configuration_hash(defaults)
+        for enabled in (False, True):
+            cfg = resolve_configuration({"configuration": {"REFERENCE_LABELS": enabled}})
+            self.assertIs(cfg["REFERENCE_LABELS"], enabled)
+            self.assertEqual(configuration_hash(cfg), expected)
+
     def test_resume_keys(self):
         cfg = backend_defaults()
         self.assertTrue(cfg.pop("HANSEG_BODY_CROP"))

@@ -24,7 +24,7 @@ def interpreter():
     root = Path.home() / ".med3d" / "hanseg-2.9.2"
     python = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not python.is_file() or not (root / "pyvenv.cfg").is_file():
-        raise RuntimeError("Support model is not installed. Use Check deps to install it or turn off Support model.")
+        raise RuntimeError("Support model is not installed. Use Check deps to install it before running Tissues.")
     return python
 
 

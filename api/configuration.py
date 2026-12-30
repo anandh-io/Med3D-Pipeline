@@ -59,7 +59,8 @@ _DEFINITIONS = {
     "HANSEG_CT": ("boolean", "inference", "Use the Support model during Tissues. Run Body, Tissues and Air together to check for virtual closures at the nostrils and mouth. For non-commercial research only (CC BY-NC 4.0). Install via Check deps and review all contours.", {}),
     "TS_BODY_CROP": ("boolean", "inference", "Use an adaptive Body crop for TotalSegmentator multilabel tasks. Keeps all slices. Compare contours with full CT before routine use.", {}),
     "HANSEG_BODY_CROP": ("boolean", "inference", "Use the Body skin bounds with a 30 mm margin for the Support model. Keeps all slices. Compare against the full CT before routine use.", {}),
-    "TS_CPU_ONLY": ("boolean", "inference", "CPU-only flag for total inference; does not control specialists or AI body.", {}),
+    "TS_CPU_ONLY": ("boolean", "inference", "Use CPU for TotalSegmentator and Support model inference.", {}),
+    "REFERENCE_LABELS": ("boolean", "inference", "Add Support and the predicted Lips to the main segment list for review. Lips requires Tissues. These references are excluded from training labels.", {}),
     "SEGMENTATION_NAME": ("string", "output", "Local output segmentation name prefix, not a filesystem path.", {}),
     "VOXEL_CLASS_PRIORITY": ("array", "ownership", "Every defined class exactly once, with Body first and Air last.", {"items": {"type": "string", "enum": _DEFAULTS["VOXEL_CLASS_PRIORITY"]}, "uniqueItems": True, "minItems": len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]), "maxItems": len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]), "prefixItems": [{"const": "Body"}] + [{} for _ in range(len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]) - 2)] + [{"const": "Air"}]}),
 }
@@ -96,6 +97,9 @@ def backend_defaults():
 
 
 def configuration_hash(configuration):
+    # Display preferences do not change inference or the saved Body geometry.
+    if "REFERENCE_LABELS" in configuration:
+        configuration = {key: value for key, value in configuration.items() if key != "REFERENCE_LABELS"}
     # Optional settings must not change the resume key for previous runs.
     if configuration.get("TS_BODY_CROP") is False:
         configuration = {key: value for key, value in configuration.items() if key != "TS_BODY_CROP"}

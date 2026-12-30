@@ -381,6 +381,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                     "tissues": set(tissue_names), "air": {AIR_LABEL_NAME, TRACHEA_LABEL_NAME}}
     editable_names = set().union(*(task_outputs[name] for name in run_tasks))
     protected_names = existing_names_for_plan - editable_names
+    mask_fit_note = ""
     planned_run_tasks = list(run_tasks)
     stopped_before = None
     rollback_node = None
@@ -774,9 +775,22 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 solid_body_mask = trim_exterior_air(solid_body_mask, ct)
             if outer_body == 2 and AUTO_V2_MASK_SMOOTHING_MM:
                 updateProgress("Smoothing the 3D body contour before extracting skin...")
-                solid_body_mask = smooth_mask_imprint(
+                fitted = smooth_mask_imprint(
                     solid_body_mask, ct, largest_body, volume.GetSpacing(), AUTO_V2_MASK_SMOOTHING_MM
                 )
+                changed = int(np.count_nonzero(fitted ^ solid_body_mask))
+                if fitted is solid_body_mask:
+                    mask_fit_note = "Mask smoothing skipped. The proposed contour was disconnected."
+                elif not changed:
+                    mask_fit_note = "Mask smoothing found no eligible changes."
+                else:
+                    mask_fit_note = (f"Mask smoothing ({AUTO_V2_MASK_SMOOTHING_MM:g} mm) changed "
+                                     f"{changed:,} body voxels. Review the contour against the CT.")
+                segmentation.SetAttribute("SolidBody.MaskSmoothingChangedVoxels", str(changed))
+                solid_body_mask = fitted
+                del fitted
+            else:
+                segmentation.SetAttribute("SolidBody.MaskSmoothingChangedVoxels", None)
             updateProgress("Reserving %d voxel layer(s) inside the body contour..." % SKIN_LAYER_VOXELS)
             skin_shell = create_fixed_voxel_skin_shell(
                 solid_body_mask, SKIN_LAYER_VOXELS, spacing_xyz=volume.GetSpacing()
@@ -905,7 +919,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
 
         if "body" in run_tasks and not confirm_checkpoint(
                 "body",
-                "Body is ready for review.\n\nContinue to the remaining selected tasks, or Stop and keep this Body result?"):
+                "Body is ready for review." + ("\n" + mask_fit_note if mask_fit_note else "") +
+                "\n\nContinue to the remaining selected tasks, or Stop and keep this Body result?"):
             stop_remaining_tasks("body", include_task=True)
 
         # Keep the CT and binary labelmaps authoritative. A live surface
@@ -1493,6 +1508,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             progressDialog.close()
             slicer.app.processEvents()
             completion_message = "Completed tasks: %s." % ", ".join(task.title() for task in run_tasks)
+            if mask_fit_note:
+                completion_message += "\n" + mask_fit_note
             if skipped_tasks:
                 completion_message += "\nExisting tasks skipped: " + ", ".join(task.title() for task in skipped_tasks)
             if stopped_before:

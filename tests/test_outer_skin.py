@@ -248,6 +248,38 @@ class OuterSkinTests(unittest.TestCase):
         self.assertTrue(fitted[31:34, 6:8, 21:42].all())
         self.assertTrue(fitted[:, 30:35, 26:39].all())
 
+    def test_split_contour_repairs_local_bridge_without_undoing_other_smoothing(self):
+        np = self.np
+        from scipy import ndimage as ndi
+        # The old padded repair left a gap on this long narrow attachment.
+        body = np.zeros((12, 20, 54), dtype=bool)
+        body[2:10, 3:17, 2:19] = True
+        body[6, 10, 19:41] = True
+        body[4:8, 8:12, 41:46] = True
+        proposed = body.copy()
+        proposed[6, 10, 19:41] = False
+        proposed[5:7, 3, 8:14] = False
+        target = proposed.copy()
+        self.assertTrue(self.body._keep_surface_connected(
+            body, proposed, target, np.where(body, 20, -1000), np.array([2.5, 1.25, 1.25])))
+        self.assertEqual(ndi.label(proposed)[1], 1)
+        self.assertTrue(proposed[6, 10, 19:41].all())
+        self.assertFalse(proposed[5:7, 3, 8:14].any())
+        self.assertFalse((proposed & ~body).any())
+
+    def test_local_link_repair_never_bridges_background_or_retains_floating_additions(self):
+        np = self.np
+        mask = np.zeros((6, 12, 30), bool)
+        mask[2:4, 2:10, 2:20] = True
+        result = mask.copy()
+        result[3, 6, 25] = True
+        self.assertTrue(self.body._restore_surface_links(mask, result))
+        np.testing.assert_array_equal(result, mask)
+        mask[3, 6, 25] = True
+        result = mask.copy()
+        self.assertFalse(self.body._restore_surface_links(mask, result))
+        np.testing.assert_array_equal(result, mask)
+
     def test_mask_smoothing_zero_is_exact_and_invalid_inputs_fail(self):
         mask = self.np.ones((8, 16, 16), bool)
         fit = self.body.smooth_mask_imprint

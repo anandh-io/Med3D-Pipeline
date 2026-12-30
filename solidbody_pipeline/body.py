@@ -272,10 +272,7 @@ def _keep_surface_connected(body, result, target, ct, spacing):
     # Restore the local attachment instead for protected or larger pieces.
     islands, count = ndi.label(result)
     if count > 1:
-        # Bound temporary int64 conversions on high-resolution volumes.
-        sizes = np.zeros(count + 1, dtype=np.int64)
-        for first in range(0, len(body), 16):
-            sizes += np.bincount(islands[first:first+16].ravel(), minlength=count+1)
+        sizes = _component_sizes(islands, count)
         main = int(np.argmax(sizes[1:])) + 1
         padding = np.ceil(2.5 / spacing).astype(int) + 1
         for label, box in enumerate(ndi.find_objects(islands), 1):
@@ -291,8 +288,44 @@ def _keep_surface_connected(body, result, target, ct, spacing):
                     continue
             result[region] |= body[region]
         del islands
-        count = ndi.label(result)[1]
+        return _restore_surface_links(body, result)
     return count == 1
+
+
+def _component_sizes(labels, count):
+    # Bound temporary int64 conversions on high-resolution volumes.
+    sizes = np.zeros(count + 1, dtype=np.int64)
+    for first in range(0, len(labels), 16):
+        sizes += np.bincount(labels[first:first+16].ravel(), minlength=count + 1)
+    return sizes
+
+
+def _restore_surface_links(body, result):
+    """Undo only cuts that leave detached tissue. Both masks use face connectivity."""
+    # A fixed padding around a detached piece can end short of its attachment,
+    # or restore part of another removed ridge. Re-check after that first pass.
+    for local in (True, False):
+        labels, count = ndi.label(result)
+        if count <= 1:
+            return count == 1
+        main = int(np.argmax(_component_sizes(labels, count)[1:])) + 1
+        # Only original material can serve as a bridge. Discard isolated
+        # additions which have no connection to the input envelope.
+        detached = (labels != main) & result
+        result[detached] = body[detached]
+        detached &= body
+        allowed = body & (labels != main)
+        del labels
+        # First repair short breaks. For longer cuts, follow only the removed
+        # material reachable from a detached piece, stopping at the main body.
+        # The original body was reduced to one island before smoothing.
+        repair = ndi.binary_dilation(detached, mask=allowed, iterations=2 if local else -1)
+        restored = np.count_nonzero(repair & ~result)
+        result |= repair
+        print("Auto-v2 connectivity: detached components=%d, original voxels restored=%d." %
+              (count - 1, restored), flush=True)
+        del detached, allowed, repair
+    return ndi.label(result)[1] == 1
 
 
 def skin_neighborhood(spacing):

@@ -22,13 +22,14 @@ try:
     parameters.SetMasterVolumeIntensityMask(True)
     parameters.SetMasterVolumeIntensityMaskRange(1000, 2000)
     p.AUTO_V2_MASK_SMOOTHING_MM = 2.5
+    messages = []
     errors = []
     effects = []
     actual_effect = p.apply_segment_editor_effect
     def effect(*args):
         effects.append((args[2], args[3].copy()))
         return actual_effect(*args)
-    with patch.object(p, "confirm_continue_stop", return_value=True), patch.object(p, "get_pipeline_ct", return_value=ct), patch.object(p, "validate_original_ct", return_value=values), patch.object(p, "POSTERIOR_CUT_DEPTH_MM", 0), patch.object(p, "tasks", ["body"]), patch.object(p, "apply_segment_editor_effect", side_effect=effect), patch.object(slicer.util, "errorDisplay", side_effect=lambda message,*a,**kw: errors.append(message)), patch.object(slicer.util, "infoDisplay"):
+    with patch.object(p, "confirm_continue_stop", side_effect=lambda msg: messages.append(msg) or True), patch.object(p, "get_pipeline_ct", return_value=ct), patch.object(p, "validate_original_ct", return_value=values), patch.object(p, "POSTERIOR_CUT_DEPTH_MM", 0), patch.object(p, "tasks", ["body"]), patch.object(p, "apply_segment_editor_effect", side_effect=effect), patch.object(slicer.util, "errorDisplay", side_effect=lambda message,*a,**kw: errors.append(message)), patch.object(slicer.util, "infoDisplay"):
         p.run_pipeline(outer_body=2)
     assert not errors, errors
     nodes = [n for n in slicer.util.getNodesByClass("vtkMRMLSegmentationNode") if n.GetAttribute("SolidBody.OuterBodyMode") == "auto-v2"]
@@ -44,6 +45,8 @@ try:
     assert solid[15, 18, 18], "Internal slice cavity was not filled"
     assert [e[1].get("SmoothingMethod", e[0]) for e in effects] == ["MORPHOLOGICAL_OPENING", "JOINT_TAUBIN"], effects
     assert node.GetAttribute("SolidBody.MaskSmoothingMm") == "2.5"
+    assert int(node.GetAttribute("SolidBody.MaskSmoothingChangedVoxels")) >= 0
+    assert any("Mask smoothing" in msg for msg in messages), messages
     assert node.GetAttribute("SolidBody.SkinMode") == "voxels"
     assert node.GetAttribute("SolidBody.SkinDirection") == "inward"
     assert node.GetAttribute("SolidBody.SkinProfile") == "ct-surface-v3"

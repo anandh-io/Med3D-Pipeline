@@ -23,7 +23,7 @@ BONE_TOOL = "skeleton"           # "skeleton" = MOOSE; "core" = TotalSegmentator
 BONE_SMOOTHING_KERNEL_MM = 0.0  # Preserve Bone labels as produced by TotalSegmentator.
 BONE_POSTERIOR_CUT_RAS_Y_MM = None  # Leave None to retain all segmented bone.
 AIR_PADDING_MM = 0.0            # Optional extra clearance inside the reserved skin.
-AIR_LENGTH_FROM_TOP_MM = 255.0  # Air spans from the superior end down this far (adjust to neck end).
+AIR_LENGTH_FROM_TOP_MM = 275.0  # Air spans from the superior end down this far (adjust to neck end).
 AIR_MAX_HU = -150.0             # Includes partial-volume air at cavity boundaries.
 AIR_OPENING_CLOSE_MM = 0.0      # Optional closing for the extra clearance mask.
 AIR_MIN_ISLAND_VOXELS = 1000     # Remove connected Air islands smaller than this count.

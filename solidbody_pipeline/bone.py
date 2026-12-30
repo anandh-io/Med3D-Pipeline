@@ -24,6 +24,19 @@ SPECIALIST_TASKS = (
 )
 
 
+def combine_carotids(masks, capture=None):
+    """Consume the four CT-grid vessel masks, retaining each source before clipping."""
+    for side in ("_L", "_R"):
+        common = masks.pop("CommonCarotidArtery" + side)
+        internal = masks.pop("InternalCarotid" + side)
+        if common.shape != internal.shape:
+            raise ValueError("Common and internal carotid grids differ")
+        if capture is not None:
+            capture("CommonCarotidArtery" + side, common)
+            capture("InternalCarotid" + side, internal)
+        masks["CarotidArtery" + side] = common | internal
+
+
 def create_bone_from_totalsegmentator(
     slicer,
     volume,
@@ -32,7 +45,7 @@ def create_bone_from_totalsegmentator(
     update_progress,
     progress_label,
     add_final_segment,
-    higher_order_resampling=False, run_dir=None, queue=None,
+    higher_order_resampling=False, run_dir=None, queue=None, capture_carotid=None,
 ):
     """Create the requested bone, gland, vessel, cartilage and eye labels."""
     update_progress()
@@ -419,6 +432,7 @@ def create_bone_from_totalsegmentator(
     add_final_segment("Parotid_R", parotid_mask["right"], SEGMENT_COLORS["Parotid_R"])
     add_final_segment("InternalJugular_L", jugular_veins_mask["left"], SEGMENT_COLORS["InternalJugular_L"])
     add_final_segment("InternalJugular_R", jugular_veins_mask["right"], SEGMENT_COLORS["InternalJugular_R"])
+    combine_carotids(specialist_masks, capture_carotid)
     for name, mask in specialist_masks.items():
         add_final_segment(name, mask, SEGMENT_COLORS.get(name, segment_color(name)), visible=True)
     print(

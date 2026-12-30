@@ -17,6 +17,7 @@ ISLAND_CLEANUP_EXEMPT_NAMES = {
     "Brainstem", "costal_cartilages", "Thyroid", "ThyroidCartilage", "Hyoid",
     "Submandibular_L", "Submandibular_R", "Parotid_L", "Parotid_R",
     "InternalCarotid_L", "InternalCarotid_R", "InternalJugular_L", "InternalJugular_R",
+    "CarotidArtery_L", "CarotidArtery_R",
     "CommonCarotidArtery_L", "CommonCarotidArtery_R",
     "SubclavianArtery_L", "SubclavianArtery_R",
     "brachiocephalic_vein_left", "brachiocephalic_vein_right", "brachiocephalic_trunk",

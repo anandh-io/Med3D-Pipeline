@@ -107,6 +107,62 @@ class DatasetExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Support model mapping"):
             self.export("HN_003")
 
+    def use_merged_carotids(self):
+        from api.dataset_export import MERGED_ORDER
+        self.names = list(MERGED_ORDER)
+
+    def test_merged_carotids_export_actual_masks_and_reject_legacy_append(self):
+        from api.dataset_export import HANSEG_CLASSES, MANUAL_CLASSES, validate_mapping
+        self.use_merged_carotids()
+        self.names.extend((*MANUAL_CLASSES, *HANSEG_CLASSES, "EyeLens_L"))
+        self.export()
+        _, dataset, paths = dataset_paths(self.root, "HN_001")
+        mapping = validate_mapping(json.loads((dataset / "dataset.json").read_text()))
+        label = self.nib.load(paths[1]).get_fdata().transpose(2, 1, 0)
+        self.assertEqual(mapping["CarotidArtery_L"], 20)
+        self.assertEqual(mapping["CarotidArtery_R"], 21)
+        self.assertEqual(mapping["Brainstem"], 26)
+        self.assertEqual(mapping["Cochlea_L"], 27)
+        self.assertEqual(mapping["Cavity_Oral"], 35)
+        self.assertFalse(any(k.startswith(("InternalCarotid", "CommonCarotid")) for k in mapping))
+        for i, name in enumerate(self.names):
+            self.assertEqual(label.flat[i], mapping[name])
+        self.export("HN_002")
+        self.names = list(DATASET_CLASSES)
+        with self.assertRaisesRegex(ValueError, "carotid mappings"):
+            self.export("HN_003")
+
+    def test_existing_split_dataset_rejects_merged_scene_without_rewriting_ids(self):
+        self.export()
+        _, dataset, _ = dataset_paths(self.root, "HN_001")
+        original = (dataset / "dataset.json").read_bytes()
+        self.use_merged_carotids()
+        with self.assertRaisesRegex(ValueError, "carotid mappings"):
+            self.export("HN_002")
+        self.assertEqual(original, (dataset / "dataset.json").read_bytes())
+
+    def test_merged_without_brainstem_reserves_id_for_manual_exports(self):
+        from api.dataset_export import validate_mapping
+        self.use_merged_carotids()
+        self.names.remove("Brainstem")
+        self.names.append("Cochlea_R")
+        self.export()
+        _, dataset, _ = dataset_paths(self.root, "HN_001")
+        mapping = validate_mapping(json.loads((dataset / "dataset.json").read_text()))
+        self.assertEqual(mapping["Cochlea_R"], 28)
+        self.assertEqual(mapping["Brainstem"], 26)
+        self.export("HN_002")
+
+    def test_merged_pair_required_and_mixed_scene_rejected(self):
+        self.use_merged_carotids()
+        self.names.append("InternalCarotid_R")
+        with self.assertRaisesRegex(ValueError, "both merged carotid"):
+            self.export()
+        self.names.remove("InternalCarotid_R")
+        self.names.remove("CarotidArtery_L")
+        with self.assertRaisesRegex(ValueError, "both merged carotid"):
+            self.export()
+
     def test_visible_reference_segments_do_not_change_training_labels(self):
         from api.dataset_export import HANSEG_CLASSES, MANUAL_CLASSES
         self.names.extend((*MANUAL_CLASSES, *HANSEG_CLASSES, "Lips", "Support"))

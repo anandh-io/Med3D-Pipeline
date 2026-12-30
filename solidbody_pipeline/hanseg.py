@@ -305,7 +305,25 @@ def run(slicer, volume, run_dir, update, cpu, *, crop=False, skin=None, interior
                   "crop": {"requested": crop, "xyBounds": bounds, "fallback": reason}}
 
 
-def record_carotid_output(audit, candidates, read):
+def carotid_metrics(mask, spacing):
+    """Check final geometry without filling gaps or altering the vessel."""
+    from scipy import ndimage
+    z, y, x = np.nonzero(mask)
+    if not z.size:
+        return {"volumeMl": 0.0, "components": 0, "gapSlices": 0, "axialEquivalentDiameterMm": None}
+    # Restrict connected-component analysis to the vessel's bounding box.
+    region = tuple(slice(a.min(), a.max() + 1) for a in (z, y, x))
+    components = ndimage.label(mask[region], structure=np.ones((3, 3, 3), dtype=bool))[1]
+    slices, counts = np.unique(z, return_counts=True)
+    sx, sy, sz = map(float, spacing)
+    # Circular equivalent of total axial area, not a centerline diameter.
+    diameters = 2 * np.sqrt(counts * sx * sy / np.pi)
+    return {"volumeMl": round(z.size * sx * sy * sz / 1000, 4),
+            "components": int(components), "gapSlices": int(slices[-1] - slices[0] + 1 - len(slices)),
+            "axialEquivalentDiameterMm": [round(float(v), 2) for v in (diameters.min(), diameters.max())]}
+
+
+def record_carotid_output(audit, candidates, read, spacing):
     """Count each source separately in the final exclusive Slicer labelmaps."""
     for name, (original, additions, original_planes) in candidates.items():
         final = read(name)
@@ -314,10 +332,17 @@ def record_carotid_output(audit, candidates, read):
         info.update(finalSlices=int(planes.sum()), newSlices=int((planes & ~original_planes).sum()),
                     retainedOriginalVoxels=int(np.count_nonzero(final.flat[original])),
                     retainedVoxels=int(np.count_nonzero(final.flat[additions])))
+        info.update(carotid_metrics(final, spacing))
+        if info["components"] != 1 or info["gapSlices"]:
+            audit["warnings"].append(f"{name} has {info['components']} connected regions and "
+                                     f"{info['gapSlices']} missing slices. Review the CT.")
         print(f"{name} union: original {info['originalSlices']} slices, support {info['supportSlices']}, "
               f"final {info['finalSlices']}, new {info['newSlices']}; retained "
               f"{info['retainedOriginalVoxels']}/{original.size} original and "
-              f"{info['retainedVoxels']}/{additions.size} additional voxels.", flush=True)
+              f"{info['retainedVoxels']}/{additions.size} additional voxels. "
+              f"Volume {info['volumeMl']} mL, components {info['components']}, "
+              f"missing slices {info['gapSlices']}, axial equivalent diameter range "
+              f"{info['axialEquivalentDiameterMm']} mm.", flush=True)
 
 
 def integrate(data, audit, read, write, existing, protected, interior, air, update):
@@ -328,15 +353,15 @@ def integrate(data, audit, read, write, existing, protected, interior, air, upda
         if name not in ("Body", "BodyShell", "Support"):
             blocked |= read(name)
     actions = audit["actions"]
-    # Both original masks take precedence over either support prediction.
+    # Both same-side common + internal unions take precedence over support additions.
     # Exclude shared voxels from the additions so they are counted only once.
     for side in ("_L", "_R"):
-        name = "CommonCarotidArtery" + side
+        name = "CarotidArtery" + side
         if name in existing and name not in protected:
             blocked |= read(name)
     candidates = {}
     for side in ("_L", "_R"):
-        name = "CommonCarotidArtery" + side
+        name = "CarotidArtery" + side
         update("Combining TotalSegmentator and Support model for " + name)
         if name not in existing or name in protected:
             actions[name] = "skipped (no editable reference)"

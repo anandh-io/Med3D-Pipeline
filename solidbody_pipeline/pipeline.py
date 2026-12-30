@@ -349,6 +349,10 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
         existing_names_for_plan = {current.GetNthSegment(i).GetName() for i in range(current.GetNumberOfSegments())
                                    if current.GetNthSegmentID(i) != reference_id}
     tissue_names = [name for name in INTERNAL_LABEL_NAMES if name != "Bone"]
+    # Old segments are replaceable only after the same task confirmation as current outputs.
+    legacy_carotids = ("CommonCarotidArtery_L", "CommonCarotidArtery_R",
+                       "InternalCarotid_L", "InternalCarotid_R")
+    tissue_names.extend(name for name in legacy_carotids if name in existing_names_for_plan)
     if HANSEG_CT:
         tissue_names.extend(hanseg.NEW)
     if "tissues" in tasks and not _brainstem_available():
@@ -941,6 +945,10 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             slicer.util.updateSegmentBinaryLabelmapFromArray(mask.astype(np.uint8), segmentation, sid, volume)
 
         masks = PendingMasks(ct.shape, live_read, live_write)
+        carotid_sources = {}
+
+        def capture_carotid(name, mask):
+            carotid_sources[name] = pack_body_envelope(mask)
 
         # Run internal-tissue extraction after Hollow and group the requested classes.
         # Pass speed explicitly to the extension; its visible radio-button state
@@ -1043,7 +1051,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         total_segmentation,
                         updateProgress,
                         progressLabel,
-                        _add_final_segment, queue=queue,
+                        _add_final_segment, queue=queue, capture_carotid=capture_carotid,
                         higher_order_resampling=higher_order_resampling, run_dir=run_dir,
                     )
                     if prediction_items(total_segmentation) != general_labels:
@@ -1392,6 +1400,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                     elif not _add_final_segment(name, mask, SEGMENT_COLORS[name]):
                         raise RuntimeError("Could not create Support model segment " + name)
 
+                for name in ("A_Carotid_L", "A_Carotid_R"):
+                    capture_carotid(name, hanseg_labels == hanseg.CODES[name])
                 carotid_candidates = hanseg.integrate(
                     hanseg_labels, hanseg_audit, masks.read, put_prediction,
                     present, protected_names, solid_body_mask, (ct <= AIR_MAX_HU) | final_body, updateProgress)
@@ -1443,12 +1453,16 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         if not stored_air[region][expected_air].all():
                             raise RuntimeError(f"Confirmed {site} Air was lost during ownership verification.")
                     del stored_air
-                hanseg.record_carotid_output(hanseg_audit, carotid_candidates, live_read)
+                hanseg.record_carotid_output(hanseg_audit, carotid_candidates, live_read, volume.GetSpacing())
                 classes = json.loads(segmentation.GetAttribute("SolidBody.VoxelPartitionAudit"))["classes"]
                 for name, action in hanseg_audit["actions"].items():
                     if action == "predicted" and not classes.get(name, {}).get("voxels"):
                         hanseg_audit["warnings"].append(name + " empty after ownership")
                 segmentation.SetAttribute("SolidBody.HaNSegReview", json.dumps(hanseg_audit, sort_keys=True))
+            if carotid_sources:
+                segmentation.SetAttribute("SolidBody.CarotidSources", json.dumps({
+                    "shapeKJI": list(ct.shape), "masks": carotid_sources,
+                }))
             # Add empty segments after ownership checks, without allocating full CT masks.
             if "tissues" in run_tasks:
                 segments = segmentation.GetSegmentation()

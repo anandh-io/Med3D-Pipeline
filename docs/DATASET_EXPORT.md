@@ -41,26 +41,27 @@ The exporter rejects overlapping masks, unknown segment names, missing required
 classes, transformed inputs, and a CT that differs from the segmentation's recorded
 reference. Harden transforms and finish segmentation before exporting.
 
-New datasets use background ID 0 and the existing IDs 1–21 for Air, Body,
-Skull, Mandible, costal_cartilages, Brain, SpinalCord, Eye_L/R, Submandibular_L/R,
-Parotid_L/R, Thyroid, InternalJugular_L/R, CricoidCartilage, SubclavianArtery_L/R
-and CommonCarotidArtery_L/R, in that order. ThyroidCartilage uses ID 22 and
-Hyoid uses ID 23. Trachea uses ID 24. Oesophagus uses ID 25.
-InternalCarotid_L and InternalCarotid_R use IDs 26 and 27 respectively.
-Brainstem uses ID 28. Use a new dataset folder when adding Brainstem.
-Existing 27-class datasets continue to accept scenes without Brainstem.
-Empty manual segments stay in the MRB without changing the training schema.
-When exporting visible manual contours, use a new dataset folder. The export
-reserves ID 28 for Brainstem and assigns IDs 29-32 to Cochlea_L, Cochlea_R,
-OpticChiasm and CavernousSinus, respectively. A missing Brainstem prediction
-contributes no voxels.
+New merged-carotid datasets use background ID 0. IDs 1-19 remain unchanged.
+CarotidArtery_L and CarotidArtery_R use IDs 20 and 21. ThyroidCartilage, Hyoid,
+Trachea and Oesophagus use IDs 22-25. Brainstem uses ID 26 when included.
+Manual and Support model schemas reserve ID 26 even if Brainstem is empty.
+Cochlea_L, Cochlea_R, OpticChiasm and CavernousSinus use IDs 27-30.
+Glottis, Larynx_SG, Pituitary, BuccalMucosa and Cavity_Oral use IDs 31-35
+when the Support model is included. Read the exact mapping from `dataset.json`.
+
+Use a new folder for merged carotids. Existing split datasets keep
+CommonCarotidArtery_L/R at IDs 20-21 and InternalCarotid_L/R at 26-27 when
+present. Their Brainstem ID remains 28. The exporter rejects mixed scenes
+and prevents appending either layout to a dataset using the other layout.
+The MRB retains the raw masks in the segmentation attribute
+`SolidBody.CarotidSources`. Each entry in its JSON `masks` dictionary
+is a packed binary mask on the original inference grid. Restore one with
+`unpack_body_envelope(entry, tuple(record["shapeKJI"]))` from
+`solidbody_pipeline.body`. Only the merged arteries appear in the new training labels.
+
 Air keeps ID 1 and excludes
 Trachea in split datasets. Support and optional GTV remain auxiliary scene segments.
 Only visible classes contribute voxels to the training mask.
-
-Use a new dataset folder for the 27-class mapping. Existing 25-class datasets
-continue to accept scenes without the internal carotid pair. The specialist
-task creates both segments even when one prediction is empty.
 
 To export Oesophagus, run Tissues and Air + Trachea and select a new dataset
 folder. Existing 24-class datasets remain compatible with scenes from before

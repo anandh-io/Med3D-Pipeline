@@ -36,9 +36,21 @@ HANSEG_ORDER = TRAINING_CLASS_ORDER + MANUAL_CLASSES + HANSEG_CLASSES
 if "INTERNAL_LABEL_NAMES" not in globals():
     from solidbody_pipeline.config import INTERNAL_LABEL_NAMES
 LEGACY_HANSEG_ORDER = TRAINING_CLASS_ORDER + MANUAL_CLASSES + LEGACY_HANSEG_CLASSES
-_EXTRA_LABELS = tuple(n for n in dict.fromkeys(INTERNAL_LABEL_NAMES) if n not in HANSEG_ORDER)
+MERGED_CAROTIDS = ("CarotidArtery_L", "CarotidArtery_R")
+COMMON_CAROTIDS = LEGACY_DATASET_CLASSES[-2:]
+_EXTRA_LABELS = tuple(n for n in dict.fromkeys(INTERNAL_LABEL_NAMES)
+                      if n not in HANSEG_ORDER and n not in MERGED_CAROTIDS)
 HANSEG_FULL_ORDER = HANSEG_ORDER + _EXTRA_LABELS
 LEGACY_HANSEG_FULL_ORDER = LEGACY_HANSEG_ORDER + _EXTRA_LABELS
+
+# Merged carotids have a distinct, contiguous training schema. Old IDs stay in old folders.
+MERGED_REQUIRED = LEGACY_DATASET_CLASSES[:-2] + MERGED_CAROTIDS
+MERGED_ORDER = MERGED_REQUIRED + NECK_CLASSES + ("Trachea", "Oesophagus", "Brainstem")
+MERGED_MANUAL_ORDER = MERGED_ORDER + MANUAL_CLASSES
+MERGED_HANSEG_ORDER = MERGED_MANUAL_ORDER + HANSEG_CLASSES
+MERGED_SCHEMAS = (MERGED_ORDER[:-1], MERGED_ORDER, MERGED_MANUAL_ORDER,
+                  MERGED_MANUAL_ORDER + _EXTRA_LABELS, MERGED_HANSEG_ORDER,
+                  MERGED_HANSEG_ORDER + _EXTRA_LABELS)
 
 
 
@@ -183,7 +195,7 @@ def validate_mapping(metadata):
         raise ValueError("Existing class IDs must be unique and consecutive from 0; no IDs were changed.")
     if max(labels.values()) > 65535:
         raise ValueError("Class IDs exceed the supported uint16 range.")
-    schemas = (HANSEG_FULL_ORDER, HANSEG_ORDER, LEGACY_HANSEG_FULL_ORDER, LEGACY_HANSEG_ORDER,
+    schemas = MERGED_SCHEMAS + (HANSEG_FULL_ORDER, HANSEG_ORDER, LEGACY_HANSEG_FULL_ORDER, LEGACY_HANSEG_ORDER,
                TRAINING_CLASS_ORDER + MANUAL_CLASSES, TRAINING_CLASS_ORDER,
                CAROTID_CLASSES, OESOPHAGUS_CLASSES, SPLIT_AIR_CLASSES,
                COMBINED_AIR_CLASSES, LEGACY_DATASET_CLASSES)
@@ -414,16 +426,32 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
         # both meanings of class 1 in one training dataset.
         if "Oesophagus" in names and "Trachea" not in names:
             raise ValueError("Run Air + Trachea before exporting Oesophagus to keep dataset class IDs 24 and 25 distinct.")
-        carotids = set(names).intersection(INTERNAL_CAROTIDS)
+        merged = set(names).intersection(MERGED_CAROTIDS)
+        if merged and (len(merged) != 2 or set(names).intersection(COMMON_CAROTIDS + INTERNAL_CAROTIDS)):
+            raise ValueError("Expected both merged carotid labels and no separate common or internal carotids.")
+        training_order = MERGED_ORDER if merged else TRAINING_CLASS_ORDER
+        carotids = merged or set(names).intersection(INTERNAL_CAROTIDS)
         if carotids and len(carotids) != 2:
             raise ValueError("Both internal carotid classes are required. Check the left and right segment names.")
         if carotids and "Oesophagus" not in names:
-            raise ValueError("Run Tissues to include Oesophagus before exporting the 27-class dataset.")
+            raise ValueError("Run Tissues to include Oesophagus before exporting the carotids.")
         if "Brainstem" in names and not carotids:
             raise ValueError("Run Tissues with both internal carotids before exporting Brainstem as class 28.")
         new_dataset = not (dataset / "dataset.json").exists()
         hanseg_scene = bool(segmentation.GetAttribute("SolidBody.HaNSegReview") or set(names).intersection(LEGACY_HANSEG_CLASSES))
-        if new_dataset and hanseg_scene:
+        if not new_dataset and bool(merged) != bool(set(labels).intersection(MERGED_CAROTIDS)):
+            raise ValueError("Merged and separate carotid mappings cannot share a dataset. Select a new dataset folder.")
+        if new_dataset and merged:
+            if "Lips" in names:
+                raise ValueError("Use the generated Lips reference with merged carotids, not a legacy training label.")
+            order = MERGED_HANSEG_ORDER if hanseg_scene else MERGED_ORDER
+            if set(names).intersection(_EXTRA_LABELS):
+                order = (MERGED_HANSEG_ORDER if hanseg_scene else MERGED_MANUAL_ORDER) + _EXTRA_LABELS
+            elif not hanseg_scene and "Brainstem" not in names:
+                order = MERGED_ORDER[:-1]
+            labels.clear()
+            labels.update({"background": 0, **{name: i for i, name in enumerate(order, 1)}})
+        elif new_dataset and hanseg_scene:
             if not carotids or "Trachea" not in names:
                 raise ValueError("Complete Tissues and Air + Trachea before exporting a dataset with the Support model.")
             base, full = ((LEGACY_HANSEG_ORDER, LEGACY_HANSEG_FULL_ORDER)
@@ -441,13 +469,13 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
             raise ValueError("This scene and dataset use different Oesophagus mappings. Select a new dataset folder.")
         if ("Trachea" in names) != ("Trachea" in labels):
             raise ValueError("Combined Air and split Air/Trachea cannot share a dataset. Select a new dataset folder.")
-        if carotids != set(labels).intersection(INTERNAL_CAROTIDS):
+        if not merged and carotids != set(labels).intersection(INTERNAL_CAROTIDS):
             raise ValueError("This scene and dataset use different internal carotid mappings. Select a new dataset folder.")
-        # Manual datasets reserve ID 28 even on sites without the Brainstem license.
+        # Manual schemas reserve the Brainstem ID even on sites without that license.
         if ("Brainstem" in names) != ("Brainstem" in labels) and not set(MANUAL_CLASSES).issubset(labels):
             raise ValueError("This scene and dataset use different Brainstem mappings. Select a new dataset folder.")
         unknown = set(names) - set(labels) - set(MANUAL_CLASSES) - {"Support", "GTV"}
-        missing = set(LEGACY_DATASET_CLASSES) - set(names)
+        missing = set(MERGED_REQUIRED if merged else LEGACY_DATASET_CLASSES) - set(names)
         if unknown or missing or "background" in names:
             raise ValueError("Segment mapping mismatch. Missing: %s; unknown: %s" % (sorted(missing), sorted(unknown)))
         staging = Path(tempfile.mkdtemp(prefix=".dataset-export-", dir=str(root)))
@@ -461,7 +489,7 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
         included = []
         # Read each mask only once. Empty placeholders keep the previous dataset schema.
         candidates = dict(labels)
-        for value, name in enumerate(MANUAL_CLASSES, start=len(TRAINING_CLASS_ORDER) + 1):
+        for value, name in enumerate(MANUAL_CLASSES, start=len(training_order) + 1):
             candidates.setdefault(name, value)
         for name, value in candidates.items():
             segment_id = seg.GetSegmentIdBySegmentName(name)
@@ -481,7 +509,7 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
                         raise ValueError("This dataset predates manual labels. Select a new dataset folder.")
                     if not carotids:
                         raise ValueError("Run Tissues with both internal carotids before exporting manual labels.")
-                    labels.setdefault("Brainstem", len(TRAINING_CLASS_ORDER))
+                    labels.setdefault("Brainstem", len(training_order))
                     labels.update({key: candidates[key] for key in MANUAL_CLASSES})
             if np.any(mask & (result != 0)):
                 raise ValueError("Segments overlap at " + name + ". Run final voxel ownership validation first.")

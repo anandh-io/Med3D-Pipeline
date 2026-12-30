@@ -302,7 +302,7 @@ class VoxelPartitionTests(unittest.TestCase):
                  "superior_vena_cava", "inferior_vena_cava",
                  "brachiocephalic_vein_left", "brachiocephalic_vein_right"]
         names += [base + suffix for base in ("Submandibular", "Parotid", "InternalJugular",
-                  "InternalCarotid", "CommonCarotidArtery", "SubclavianArtery", "OpticNerve")
+                  "CarotidArtery", "InternalCarotid", "CommonCarotidArtery", "SubclavianArtery", "OpticNerve")
                   for suffix in ("_L", "_R")]
         skin = self.np.zeros((1, len(names), 1100), dtype=bool)
         masks = {"Body": skin.copy()}

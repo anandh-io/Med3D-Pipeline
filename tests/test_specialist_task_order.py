@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 class SpecialistTaskOrderTests(unittest.TestCase):
     def exercise(self, missing=None, empty_optional=False, distinct_eye_voxels=False, costal_cartilage=False, empty_teeth=False,
-                 neck_masks=False):
+                 neck_masks=False, capture_carotid=None):
         try:
             import numpy as np
             import vtk
@@ -59,7 +59,7 @@ class SpecialistTaskOrderTests(unittest.TestCase):
                               "internal_carotid_artery_left": [5, 6, 7],
                               "internal_carotid_artery_right": [8, 9, 10],
                               "internal_jugular_vein_left": [5],
-                              "common_carotid_artery_right": [10]}.get(label, [0]):
+                              "common_carotid_artery_right": [10, 13]}.get(label, [0]):
                     mask.flat[index] = 1
                 return mask
             if empty_teeth and label in ("teeth_upper", "teeth_lower"):
@@ -92,7 +92,7 @@ class SpecialistTaskOrderTests(unittest.TestCase):
             try:
                 result = bone.create_bone_from_totalsegmentator(
                     slicer, SimpleNamespace(), np.zeros(shape, dtype=np.int32), total_source,
-                    lambda *args: None, None, add_segment, higher_order_resampling=True)
+                    lambda *args: None, None, add_segment, higher_order_resampling=True, capture_carotid=capture_carotid)
             finally:
                 self.assertEqual(calls, ["craniofacial_structures", "headneck_bones_vessels", "head_glands_cavities"])
                 self.assertFalse(any(node is total_source for node in removed), "Bone must not delete the general predictions needed by Tissues")
@@ -118,28 +118,60 @@ class SpecialistTaskOrderTests(unittest.TestCase):
         self.assertEqual(np.flatnonzero(masks["ThyroidCartilage"]).tolist(), [1, 2])
         self.assertEqual(np.flatnonzero(masks["Hyoid"]).tolist(), [3])
 
-    def test_internal_carotids_are_separate_and_preserve_vessel_priority(self):
-        _, outputs = self.exercise(neck_masks=True)
+    def test_combined_carotids_preserve_vessel_priority_and_sources(self):
+        sources = {}
+        _, outputs = self.exercise(neck_masks=True, capture_carotid=lambda k, m: sources.update({k: m.copy()}))
         import numpy as np
         from solidbody_pipeline.config import INTERNAL_LABEL_NAMES, VOXEL_CLASS_PRIORITY, SEGMENT_COLORS
         from solidbody_pipeline.partition import partition_voxels
 
-        names = ("InternalCarotid_L", "InternalCarotid_R", "CommonCarotidArtery_R", "InternalJugular_L")
+        names = ("CarotidArtery_L", "CarotidArtery_R", "InternalJugular_L")
+        self.assertFalse(set(sources).intersection(outputs))
+        self.assertEqual(np.flatnonzero(sources["CommonCarotidArtery_R"]).tolist(), [10, 13])
+        self.assertEqual(np.flatnonzero(sources["InternalCarotid_R"]).tolist(), [8, 9, 10])
         self.assertTrue(set(names).issubset(INTERNAL_LABEL_NAMES))
-        self.assertEqual(len({SEGMENT_COLORS[name] for name in names}), 4)
+        self.assertEqual(len({SEGMENT_COLORS[name] for name in names}), len(names))
         masks = {name: outputs[name] for name in names}
-        skin = np.zeros_like(masks["InternalCarotid_L"])
+        skin = np.zeros_like(masks["CarotidArtery_L"])
         masks["Body"] = skin.copy()
-        for name, indices in zip(names, ([5, 6, 7], [8, 9, 10], [10], [5])):
+        for name, indices in zip(names, ([5, 6, 7], [8, 9, 10, 13], [5])):
             self.assertEqual(np.flatnonzero(masks[name]).tolist(), indices)
         report = partition_voxels(masks.get, masks.__setitem__, list(masks), VOXEL_CLASS_PRIORITY,
                                   ~skin, skin, fill_gaps=False, minimum_island_voxels=1)
         self.assertEqual(report["overlap_voxels"], 0)
-        for name, indices in zip(names, ([6, 7], [8, 9], [10], [5])):
+        for name, indices in zip(names, ([6, 7], [8, 9, 10, 13], [5])):
             self.assertEqual(np.flatnonzero(masks[name]).tolist(), indices)
         _, optional = self.exercise(neck_masks=True, missing="internal_carotid_artery_right")
-        self.assertFalse(optional["InternalCarotid_R"].any())
-        self.assertTrue(optional["InternalCarotid_L"].any())
+        self.assertEqual(np.flatnonzero(optional["CarotidArtery_R"]).tolist(), [10, 13])
+        self.assertTrue(optional["CarotidArtery_L"].any())
+
+    def test_three_source_union_round_trip_and_ownership(self):
+        import numpy as np
+        from solidbody_pipeline import hanseg
+        from solidbody_pipeline.body import pack_body_envelope, unpack_body_envelope
+        from solidbody_pipeline.config import VOXEL_CLASS_PRIORITY
+        from solidbody_pipeline.partition import partition_voxels
+
+        saved = {}
+        _, outputs = self.exercise(neck_masks=True, capture_carotid=lambda k, m: saved.update({k: pack_body_envelope(m)}))
+        masks = {name: outputs[name] for name in ("CarotidArtery_L", "CarotidArtery_R", "InternalJugular_L")}
+        skin = np.zeros_like(masks["CarotidArtery_R"])
+        masks["Body"] = skin
+        data = np.zeros(skin.shape, dtype=np.uint8)
+        data.flat[[5, 6, 11]] = 1
+        data.flat[[7, 8, 12]] = 2  # the opposite side owns index 7
+        audit = {"actions": {}, "warnings": []}
+        candidates = hanseg.integrate(data, audit, masks.get, masks.__setitem__, set(masks), set(),
+                                      ~skin, skin, lambda msg: None)
+        report = partition_voxels(masks.get, masks.__setitem__, list(masks), VOXEL_CLASS_PRIORITY,
+                                  ~skin, skin, fill_gaps=False, minimum_island_voxels=1000)
+        hanseg.record_carotid_output(audit, candidates, masks.get, (1, 1, 2))
+        self.assertEqual(report["overlap_voxels"], 0)
+        self.assertEqual(np.flatnonzero(masks["CarotidArtery_L"]).tolist(), [6, 7, 11])
+        self.assertEqual(np.flatnonzero(masks["CarotidArtery_R"]).tolist(), [8, 9, 10, 12, 13])
+        self.assertEqual(np.flatnonzero(masks["InternalJugular_L"]).tolist(), [5])
+        self.assertEqual(np.flatnonzero(unpack_body_envelope(saved["CommonCarotidArtery_R"], skin.shape)).tolist(), [10, 13])
+        self.assertEqual(np.flatnonzero(unpack_body_envelope(saved["InternalCarotid_L"], skin.shape)).tolist(), [5, 6, 7])
 
     def test_existing_total_costal_cartilage_is_merged_into_bone(self):
         result, outputs = self.exercise(costal_cartilage=True)

@@ -41,6 +41,7 @@ from .config import (
     SKIN_OPENING_CLOSE_RADIUS_MM,
     HU_MIN,
     HANSEG_CT,
+    HANSEG_BODY_CROP,
     INTERNAL_LABEL_NAMES,
     INTERNAL_MAPPING_VERSION,
     MANUAL_LABELS,
@@ -1144,7 +1145,9 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             if HANSEG_CT and "tissues" in run_tasks:
                 # Finish this worker before starting the TotalSegmentator GPU queue.
                 hanseg_labels, hanseg_audit = hanseg.run(
-                    slicer, volume, run_dir, updateProgress, TS_CPU_ONLY or BONE_TOTALSEG_DEVICE == "cpu")
+                    slicer, volume, run_dir, updateProgress, TS_CPU_ONLY or BONE_TOTALSEG_DEVICE == "cpu",
+                    crop=HANSEG_BODY_CROP, skin=final_body, interior=solid_body_mask,
+                    ct=ct, support=removed_mask)
             seg = segmentation.GetSegmentation()
             replace_names = ([] if "bone" not in run_tasks else sorted(task_outputs["bone"])) + ([] if "tissues" not in run_tasks else tissue_names)
             for name in replace_names:

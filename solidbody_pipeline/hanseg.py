@@ -1,5 +1,6 @@
 """Optional, local-only Support model inference and conservative label integration."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -62,7 +63,142 @@ def read_prediction(path, dimensions, affine):
     return data.transpose(2, 1, 0), warnings
 
 
-def run(slicer, volume, run_dir, update, cpu):
+# Only the Support model receives this temporary, axis-aligned index crop.
+# Slicer arrays are KJI. NIfTI dimensions and offsets are IJK.
+MARGIN_MM = 30.0
+MIN_AREA_SAVING = 0.10
+
+
+def body_bounds(skin, interior, ct, support, spacing):
+    """Return half-open x/y bounds, or a reason to keep the full volume."""
+    if (ct is None or ct.ndim != 3 or any(m is None or m.shape != ct.shape
+                                          for m in (skin, interior, support))):
+        return None, "missing or mismatched Body reference"
+    if not skin.any() or not interior.any():
+        return None, "empty Body reference"
+    spacing = np.asarray(spacing, dtype=float)
+    if spacing.shape != (3,) or not np.isfinite(spacing).all() or (spacing <= 0).any():
+        return None, "invalid spacing"
+
+    # The shell alone sets the bounds. Check its coverage of the saved interior
+    # on each slice so an incomplete shell cannot silently truncate a body.
+    bounds = []
+    for axis, step in ((1, spacing[0]), (2, spacing[1])):
+        shell = skin.any(axis=axis)
+        inside = interior.any(axis=axis)
+        left = shell.argmax(axis=1)
+        right = shell[:, ::-1].argmax(axis=1)
+        incomplete = (~shell.any(axis=1) | (inside.argmax(axis=1) < left)
+                      | (inside[:, ::-1].argmax(axis=1) < right))
+        if np.any(inside.any(axis=1) & incomplete):
+            return None, "Body shell does not cover the interior"
+        padding = int(np.ceil(MARGIN_MM / step))
+        first, last = np.flatnonzero(shell.any(axis=0))[[0, -1]]
+        bounds.extend([max(0, int(first) - padding), min(shell.shape[1], int(last) + 1 + padding)])
+
+    x0, x1, y0, y1 = bounds
+    if (x1 - x0) * (y1 - y0) > (1 - MIN_AREA_SAVING) * ct.shape[1] * ct.shape[2]:
+        return None, "less than 10% area reduction"
+    # Inspect only discarded strips. Reject missing shell coverage or a dense
+    # region outside the box that was not identified as the bed/support.
+    for strip in (np.s_[:, :, :x0], np.s_[:, :, x1:], np.s_[:, :y0, x0:x1], np.s_[:, y1:, x0:x1]):
+        if skin[strip].any() or interior[strip].any():
+            return None, "Body outside crop"
+        if np.any((ct[strip] >= -500) & ~support[strip].astype(bool, copy=False)):
+            return None, "unexpected CT content outside Body margin"
+    return bounds, None
+
+
+def save_crop(path, ct, affine, bounds):
+    """Copy original HU samples without interpolation. Preserve oblique axes."""
+    import nibabel as nib
+
+    x0, x1, y0, y1 = bounds
+    shifted = affine.copy()
+    shifted[:3, 3] = nib.affines.apply_affine(affine, (x0, y0, 0))
+    voxels = ct[:, y0:y1, x0:x1].transpose(2, 1, 0)
+    nib.save(nib.Nifti1Image(voxels, shifted), str(path))
+    saved = nib.load(str(path))
+    if saved.shape != voxels.shape or not np.allclose(saved.affine, shifted, rtol=0, atol=1e-4):
+        raise ValueError("cropped CT geometry mismatch")
+    return voxels.shape, shifted
+
+
+def restore_crop(data, dims, bounds):
+    """Reject labels at a new cut face, then paste into the reference KJI grid."""
+    x0, x1, y0, y1 = bounds
+    if data.shape != (dims[2], y1 - y0, x1 - x0):
+        raise ValueError("cropped prediction dimensions changed")
+    for cut, face in ((x0 > 0, data[:, :, 0]), (x1 < dims[0], data[:, :, -1]),
+                      (y0 > 0, data[:, 0, :]), (y1 < dims[1], data[:, -1, :])):
+        if cut and face.any():
+            raise ValueError("prediction touches a cropped edge")
+    restored = np.zeros(dims[::-1], dtype=data.dtype)
+    restored[:, y0:y1, x0:x1] = data
+    return restored
+
+
+class SupportProgress:
+    """Read nnU-Net's completed sliding windows, including CR-delimited ticks."""
+    _tick = re.compile(r"\d+%\|[^|\r\n]*\|\s*(\d+)/(\d+)\s*\[[^<\r\n]*<([\d:?]+)")
+
+    def __init__(self):
+        self.device = ""
+        self.pending = ""
+        self.detail = "Starting worker"
+
+    def feed(self, chunk):
+        text = self.pending + chunk
+        lines = re.split(r"[\r\n]", text)
+        for line in lines:
+            if line.startswith("Support model inference on "):
+                self.device = "GPU" if line.endswith("cuda") else "CPU"
+                self.detail = "Preparing CT"
+            elif line.startswith("GPU memory exhausted"):
+                self.detail = "Retrying on CPU"
+            else:
+                tick = self._tick.search(line)
+                if not tick:
+                    continue
+                done, total = map(int, tick.group(1, 2))
+                if not 0 <= done <= total or not total:
+                    continue
+                self.detail = f"{done}/{total} patches ({100 * done // total}%)"
+                if done == total:
+                    self.detail += " · restoring labels"
+                elif done and "?" not in tick[3]:
+                    self.detail += " · estimated patch time left " + tick[3]
+        self.pending = lines[-1][-512:]
+        return ("Support model " + self.device).rstrip() + " · " + self.detail
+
+
+def run_worker(python, script, src, dest, cpu, env, update, start):
+    progress = SupportProgress()
+    log_path = dest / "worker.log"
+    # An independent read handle prevents progress polling from moving the
+    # child's write offset. Close both handles before deleting the work folder.
+    with log_path.open("wb") as writer, log_path.open("rb") as reader:
+        process = subprocess.Popen(
+            [str(python), "-I", "-u", str(script), str(src), str(dest), "cpu" if cpu else "auto"],
+            cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=writer, stderr=subprocess.STDOUT,
+            start_new_session=os.name != "nt", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            while process.poll() is None:
+                update(progress.feed(reader.read(65536).decode("utf-8", "replace")))
+                if time.monotonic() - start > 3600:
+                    raise TimeoutError("Support model exceeded one hour. Check device memory or use a smaller CT.")
+                time.sleep(0.15)
+        finally:
+            stop_process_tree(process)
+        if process.returncode:
+            reader.seek(max(0, log_path.stat().st_size - 1200))
+            detail = reader.read().decode("utf-8", "replace").strip()
+            raise RuntimeError("Support model failed. " + (detail[-600:] or str(process.returncode)))
+        update(progress.feed(reader.read().decode("utf-8", "replace")))
+        print("Support model inference finished on " + progress.device, flush=True)
+
+
+def run(slicer, volume, run_dir, update, cpu, *, crop=False, skin=None, interior=None, ct=None, support=None):
     import vtk
     import nibabel as nib
     start = time.monotonic()
@@ -90,29 +226,45 @@ def run(slicer, volume, run_dir, update, cpu):
         dest = Path(temp)
         script = dest / "worker.py"
         script.write_text(source, encoding="utf-8")
-        with (dest / "worker.log").open("w+b") as log:
-            process = subprocess.Popen(
-                [str(python), "-I", "-u", str(script), str(src), str(dest), "cpu" if cpu else "auto"],
-                cwd=temp, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=os.name != "nt", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        bounds = reason = None
+        if crop:
+            update("Checking Body coverage and the 30 mm margin...")
+            if ct is None or ct.shape != dims[::-1]:
+                reason = "CT dimensions do not match Body reference"
+            else:
+                bounds, reason = body_bounds(skin, interior, ct, support, volume.GetSpacing())
+        if bounds:
+            cropped = dest / "crop.nii.gz"
             try:
-                while process.poll() is None:
-                    update("Support model · predicting head and neck structures...")
-                    if time.monotonic() - start > 3600:
-                        raise TimeoutError("Support model exceeded one hour. Check device memory or use a smaller CT.")
-                    time.sleep(0.15)
-            finally:
-                stop_process_tree(process)
-            log.seek(0)
-            detail = log.read().decode("utf-8", errors="replace").strip()
-            if process.returncode:
-                raise RuntimeError("Support model failed. " + (detail[-600:] or str(process.returncode)))
-            print(detail[-600:], flush=True)
-        update("Checking Support model geometry and left/right orientation...")
-        data, warnings = read_prediction(dest / "labels.nii.gz", dims, affine)
+                shape, shifted = save_crop(cropped, ct, affine, bounds)
+            except (ValueError, nib.filebasedimages.ImageFileError) as exc:
+                reason = str(exc)
+                bounds = None
+        if bounds:
+            print(f"Support model Body crop: {dims} to {shape}, XY bounds {bounds}", flush=True)
+            run_worker(python, script, cropped, dest, cpu, env, update, start)
+            update("Verifying cropped labels and restoring the CT grid...")
+            try:
+                data, warnings = read_prediction(dest / "labels.nii.gz", shape, shifted)
+                data = restore_crop(data, dims, bounds)
+            except (ValueError, FileNotFoundError, nib.filebasedimages.ImageFileError) as exc:
+                reason = "missing cropped prediction" if isinstance(exc, FileNotFoundError) else str(exc)
+                bounds = None
+        if not bounds:
+            if reason:
+                print(f"Support model using full CT: {reason}", flush=True)
+                update("Using full CT · " + reason)
+            # Never reuse a previous, rejected prediction on the full-volume pass.
+            full = dest / "full"
+            full.mkdir()
+            run_worker(python, script, src, full, cpu, env, update, start)
+            update("Checking Support model geometry and left/right orientation...")
+            data, warnings = read_prediction(full / "labels.nii.gz", dims, affine)
+            dest = full
         revision = (dest / "revision.txt").read_text(encoding="ascii").strip()
     print("Med3D Pipeline timing: Support model took %.2f s" % (time.monotonic() - start), flush=True)
-    return data, {"revision": revision, "warnings": warnings, "actions": {}}
+    return data, {"revision": revision, "warnings": warnings, "actions": {},
+                  "crop": {"requested": crop, "xyBounds": bounds, "fallback": reason}}
 
 
 def integrate(data, audit, read, write, existing, protected, interior, air, update):

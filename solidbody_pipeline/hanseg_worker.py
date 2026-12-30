@@ -38,8 +38,10 @@ def predict(folder, src, dst, device):
     from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor
 
     print("Support model inference on " + device, flush=True)
+    # Keep inference on the selected device, but accumulate all 31 output
+    # channels and blending weights in system RAM. tqdm counts completed tiles.
     predictor = nnUNetPredictor(device=torch.device(device), use_mirroring=False,
-                                perform_everything_on_device=device == "cuda", allow_tqdm=False)
+                                perform_everything_on_device=False, allow_tqdm=True)
     predictor.initialize_from_trained_model_folder(str(folder), use_folds=["all"],
                                                    checkpoint_name="checkpoint_final.safetensors")
     reader = predictor.plans_manager.image_reader_writer_class()

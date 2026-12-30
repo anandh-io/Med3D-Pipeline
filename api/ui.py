@@ -408,6 +408,7 @@ class Panel(qt.QWidget):
                   "AIR_MAX_HU": "Air max HU", "AIR_OPENING_CLOSE_MM": "Air close (mm)",
                   "AIR_MIN_ISLAND_VOXELS": "Min air island", "MIN_ISLAND_VOXELS": "Common min island",
                   "HANSEG_CT": "Support model",
+                  "HANSEG_BODY_CROP": "Crop to Body (preview)",
                   "TS_CPU_ONLY": "CPU only",
                   "outer_body": "Outer body", "higher_order_resampling": "Higher-order resampling"}
         choices = {"target": ["Original CT", "Original CT (2.5 alias)", "1 mm interpolated", "0.5 mm interpolated"],
@@ -589,6 +590,7 @@ class Panel(qt.QWidget):
         self.opacityTimer.start(150)
         self.operation.connect("currentIndexChanged(int)", self.operation_changed)
         self.fields["outer_body"].connect("currentIndexChanged(int)", self.update_dependencies)
+        self.fields["HANSEG_CT"].connect("toggled(bool)", self.update_dependencies)
         self.operation_changed()
         self.update_dependencies()
         if self.input.currentNode() is None and self.input.nodeCount > 0:
@@ -1489,6 +1491,7 @@ class Panel(qt.QWidget):
                 self._set_field_value(key, value)
         self._body_mode = mode
         applicable = {
+            "HANSEG_BODY_CROP": bool(self.fields["HANSEG_CT"].checked),
             "HU_MIN": mode in (0, 2),
             "POSTERIOR_CUT_DEPTH_MM": mode in (0, 2),
             "AUTO_V2_JOINT_SMOOTHING": mode == 2,
@@ -1552,6 +1555,7 @@ class Panel(qt.QWidget):
             values = document["configuration"]
             if isinstance(values, dict) and "HANSEG_CT" in fields:
                 values.setdefault("HANSEG_CT", False)
+                values.setdefault("HANSEG_BODY_CROP", False)
             if not isinstance(values, dict) or set(values) != set(fields):
                 raise ValueError("Settings fields do not match the current backend")
             for name, value in values.items():

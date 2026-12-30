@@ -57,6 +57,7 @@ _DEFINITIONS = {
     "AIR_MIN_ISLAND_VOXELS": ("integer", "air", "Filter small connected regions in the combined airway while keeping each nonempty class. Zero disables the airway-specific filter.", {"minimum": 0}),
     "MIN_ISLAND_VOXELS": ("integer", "ownership", "Minimum island size for non-exempt segments. The last component is protected. Glands, named vessels, optic nerves and oesophagus are exempt. Zero disables this filter.", {"minimum": 0}),
     "HANSEG_CT": ("boolean", "inference", "Use the Support model during Tissues. For non-commercial research only (CC BY-NC 4.0). Install via Check deps and review all contours.", {}),
+    "HANSEG_BODY_CROP": ("boolean", "inference", "Use the Body skin bounds with a 30 mm margin for the Support model. Keeps all slices. Compare against the full CT before routine use.", {}),
     "TS_CPU_ONLY": ("boolean", "inference", "CPU-only flag for total inference; does not control specialists or AI body.", {}),
     "SEGMENTATION_NAME": ("string", "output", "Local output segmentation name prefix, not a filesystem path.", {}),
     "VOXEL_CLASS_PRIORITY": ("array", "ownership", "Every defined class exactly once, with Body first and Air last.", {"items": {"type": "string", "enum": _DEFAULTS["VOXEL_CLASS_PRIORITY"]}, "uniqueItems": True, "minItems": len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]), "maxItems": len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]), "prefixItems": [{"const": "Body"}] + [{} for _ in range(len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]) - 2)] + [{"const": "Air"}]}),
@@ -65,6 +66,8 @@ _DEFINITIONS = {
 _REGISTRY = {}
 for _order, (_name, (_type, _group, _description, _rules)) in enumerate(_DEFINITIONS.items()):
     _field = {"type": _type, "default": deepcopy(_DEFAULTS[_name]), "title": _name.replace("_", " ").title(), "description": _description, **deepcopy(_rules), "x-ui": {"section": _group, "order": _order, "advanced": _name.isupper()}}
+    if _name == "HANSEG_BODY_CROP":
+        _field["x-ui"]["enabledWhen"] = {"path": "/HANSEG_CT", "operator": "eq", "value": True}
     if _name in ("HU_MIN", "POSTERIOR_CUT_DEPTH_MM"):
         _field["x-ui"]["enabledWhen"] = {"path": "/outer_body", "operator": "in", "value": [0, 2]}
     if _name in ("AUTO_V2_JOINT_SMOOTHING", "AUTO_V2_DISPLAY_SMOOTHING", "HOLLOW_THICKNESS_MM"):
@@ -92,7 +95,9 @@ def backend_defaults():
 
 
 def configuration_hash(configuration):
-    # Disabled HaN-Seg must not change the resume key for existing configurations.
+    # Optional settings must not change the resume key for previous runs.
+    if not configuration.get("HANSEG_CT") or configuration.get("HANSEG_BODY_CROP") is False:
+        configuration = {key: value for key, value in configuration.items() if key != "HANSEG_BODY_CROP"}
     if configuration.get("HANSEG_CT") is False:
         configuration = {key: value for key, value in configuration.items() if key != "HANSEG_CT"}
     return hashlib.sha256(json.dumps(configuration, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("utf-8")).hexdigest()

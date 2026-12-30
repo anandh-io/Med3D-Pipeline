@@ -66,6 +66,51 @@ class MultilabelTests(unittest.TestCase):
         self.assertEqual(audit["optional_missing"], ["teeth_upper"])
         self.assertNotIn("teeth_upper", source.codes)
 
+    def test_crop_uses_shifted_grid_and_retries_once_at_cut_face(self):
+        try:
+            import vtk
+        except ImportError:
+            self.skipTest("Run with PythonSlicer for VTK")
+        from solidbody_pipeline.ts_worker import GPUQueue
+        from solidbody_pipeline.hanseg import save_crop
+        ts = self.ts
+        volume = SimpleNamespace(
+            GetImageData=lambda: SimpleNamespace(GetDimensions=lambda: self.data.shape),
+            GetIJKToRASMatrix=lambda matrix: matrix.DeepCopy(self.affine.ravel()),
+            GetID=lambda: "ct", GetName=lambda: "test")
+        src = self.root / "input_ct.nii.gz"
+        nib.save(nib.Nifti1Image(self.data, self.affine), src)
+        cropped = self.root / "crop.nii.gz"
+        bounds = [1, 5, 0, 4]
+        shape, shifted = save_crop(cropped, self.data.T, self.affine, bounds)
+        calls = []
+        def launch(command, **kwargs):
+            path = Path(command[command.index("-i")+1])
+            calls.append(path)
+            out = Path(command[command.index("-o")+1])
+            if path == cropped:
+                array = self.data[1:].copy()
+                if len(calls) == 1:
+                    array[0] = 0
+                with patch.object(self, "affine", shifted):
+                    self.write(out, data=array)
+            else:
+                self.write(out)
+            return SimpleNamespace(poll=lambda: 0, wait=lambda: 0)
+
+        self.enterContext(patch.object(ts, "_command_paths", return_value=("python", "ts")))
+        self.enterContext(patch.object(ts.subprocess, "Popen", side_effect=launch))
+        with GPUQueue(["total"], str(self.root), False) as queue:
+            queue.crop = cropped, shape, shifted, bounds
+            def run():
+                return ts.run_total_task(None, volume, "total", None, lambda msg: None,
+                                         "normal", True, queue=queue, run_dir=str(self.root))
+            expected = self.data.copy()
+            expected[1] = 0
+            np.testing.assert_array_equal(run().data, expected.T)
+            np.testing.assert_array_equal(run().data, self.data.T)
+        self.assertEqual(calls, [cropped, cropped, src])
+
     def test_every_call_launches_fresh_inference_and_cleans_up(self):
         try:
             import vtk

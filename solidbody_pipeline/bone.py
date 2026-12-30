@@ -323,6 +323,9 @@ def create_bone_from_totalsegmentator(
     # committed, so TotalSegmentator cannot create duplicate structures.
     moose_masks = {}
     if BONE_TOOL == "skeleton":
+        if queue is not None and queue.running:
+            update_progress("Finishing queued predictions before MOOSE...")
+            queue.drain(slicer, update_progress)
         moose_masks = run_moose_tasks(
             slicer, volume, ct, update_progress,
             device="cpu" if BONE_TOTALSEG_DEVICE == "cpu" else "gpu",

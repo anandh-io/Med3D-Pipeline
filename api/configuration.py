@@ -57,6 +57,7 @@ _DEFINITIONS = {
     "AIR_MIN_ISLAND_VOXELS": ("integer", "air", "Filter small connected regions in the combined airway while keeping each nonempty class. Zero disables the airway-specific filter.", {"minimum": 0}),
     "MIN_ISLAND_VOXELS": ("integer", "ownership", "Minimum island size for non-exempt segments. The last component is protected. Glands, named vessels, optic nerves and oesophagus are exempt. Zero disables this filter.", {"minimum": 0}),
     "HANSEG_CT": ("boolean", "inference", "Use the Support model during Tissues. For non-commercial research only (CC BY-NC 4.0). Install via Check deps and review all contours.", {}),
+    "TS_BODY_CROP": ("boolean", "inference", "Use an adaptive Body crop for TotalSegmentator multilabel tasks. Keeps all slices. Compare contours with full CT before routine use.", {}),
     "HANSEG_BODY_CROP": ("boolean", "inference", "Use the Body skin bounds with a 30 mm margin for the Support model. Keeps all slices. Compare against the full CT before routine use.", {}),
     "TS_CPU_ONLY": ("boolean", "inference", "CPU-only flag for total inference; does not control specialists or AI body.", {}),
     "SEGMENTATION_NAME": ("string", "output", "Local output segmentation name prefix, not a filesystem path.", {}),
@@ -96,6 +97,8 @@ def backend_defaults():
 
 def configuration_hash(configuration):
     # Optional settings must not change the resume key for previous runs.
+    if configuration.get("TS_BODY_CROP") is False:
+        configuration = {key: value for key, value in configuration.items() if key != "TS_BODY_CROP"}
     if not configuration.get("HANSEG_CT") or configuration.get("HANSEG_BODY_CROP") is False:
         configuration = {key: value for key, value in configuration.items() if key != "HANSEG_BODY_CROP"}
     if configuration.get("HANSEG_CT") is False:

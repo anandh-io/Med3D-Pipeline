@@ -42,10 +42,60 @@ def reconcile_support(mask, interior, skin, write, read):
     return cleaned, count
 
 
+class PendingMasks:
+    """Stage new labelmaps until ownership is resolved. Never cache MRML reads."""
+
+    def __init__(self, shape, live_read, live_write, budget=512 * 1024**2):
+        self.shape = shape
+        self.live_read = live_read
+        self.live_write = live_write
+        self.remaining = budget
+        self.pending = {}
+
+    def read(self, name):
+        if name not in self.pending:
+            return self.live_read(name)
+        start, stop, bits = self.pending[name]
+        mask = np.zeros(self.shape, dtype=bool)
+        slab = mask[start:stop]
+        slab[:] = np.unpackbits(bits, count=slab.size).reshape(slab.shape)
+        return mask
+
+    def stage(self, name, mask):
+        if mask.shape != self.shape:
+            raise ValueError("Mask does not match CT dimensions: " + name)
+        if name in self.pending:
+            self.remaining += self.pending.pop(name)[2].nbytes
+        planes = np.flatnonzero(mask.any(axis=(1, 2)))
+        start, stop = (planes[0], planes[-1]+1) if planes.size else (0, 0)
+        slab = mask[start:stop]
+        if (slab.size + 7) // 8 > self.remaining:
+            self.live_write(name, mask)
+            return
+        bits = np.packbits(slab.astype(bool, copy=False))
+        self.remaining -= bits.nbytes
+        self.pending[name] = (start, stop, bits)
+
+    def write(self, name, mask):
+        # A changed ownership result supersedes the candidate immediately.
+        if name in self.pending:
+            self.remaining += self.pending.pop(name)[2].nbytes
+        self.live_write(name, mask)
+
+    def flush(self, update=None):
+        # Unchanged and empty predictions also need a real stored segment.
+        count = len(self.pending)
+        for name in list(self.pending):
+            if update:
+                update("Storing final label: %s..." % name)
+            self.write(name, self.read(name))
+        return count
+
+
 def partition_voxels(read_mask, write_mask, names, priority, interior, skin,
                      fill_gaps=True, diagnostic_name=REMOVED_NAME, update=None,
                      air_minimum_size_voxels=0, minimum_island_voxels=0, locked_names=(),
-                     log_timing=None):
+                     log_timing=None, commit_pending=None):
     """Stream one class at a time; higher-priority classes claim voxels first.
 
     The domain is the saved body interior plus its disjoint skin. Residual
@@ -122,11 +172,14 @@ def partition_voxels(read_mask, write_mask, names, priority, interior, skin,
             return
         start = perf_counter()
         write_mask(name, result)
+        if commit_pending is not None and name not in airway_fingerprints:
+            stored_fingerprints[name] = fingerprint(result)
         write_seconds += perf_counter() - start
         writes += 1
 
     locked = (set(locked_names) | set(MANUAL_LABELS)) & set(names)
     paired_airway = {"Trachea", "Air"} <= (set(names) - locked)
+    stored_fingerprints = {}
     airway_fingerprints = {}
     fingerprints = {}
     unchanged = {}
@@ -269,6 +322,10 @@ def partition_voxels(read_mask, write_mask, names, priority, interior, skin,
     # Never use the preflight snapshots for verification. Changes to a shared
     # Slicer labelmap can affect a different segment, including a skipped one.
     protected_bits.clear()
+    if commit_pending is not None:
+        start = perf_counter()
+        writes += commit_pending(update)
+        write_seconds += perf_counter() - start
     assignment_done = perf_counter()
     reads_before_audit = reads
     seen = np.zeros(interior.shape, dtype=bool)
@@ -277,6 +334,8 @@ def partition_voxels(read_mask, write_mask, names, priority, interior, skin,
         if name not in names:
             continue
         mask = load(name)
+        if name in stored_fingerprints and fingerprint(mask) != stored_fingerprints[name]:
+            raise RuntimeError("Stored segment differs from ownership result: " + name)
         if name in unchanged:
             expected = unchanged[name]
             changed = np.any(mask) if expected is None else fingerprint(mask) != expected

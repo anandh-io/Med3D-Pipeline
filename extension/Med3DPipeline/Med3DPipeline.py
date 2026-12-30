@@ -494,6 +494,8 @@ class Med3DPipelineWidget(ScriptedLoadableModuleWidget):
             segmentation = panel.segmentation_for_3d()
             if segmentation is None:
                 raise RuntimeError("No completed segmentation is available for STL export.")
+            if not segmentation.CreateClosedSurfaceRepresentation():
+                raise RuntimeError("Could not build 3D surfaces for STL export.")
             selected = [sid for sid, box in self.stlChecks.items() if sid != "__all__" and box.checked]
             if not selected:
                 selected = self._segment_ids(segmentation)

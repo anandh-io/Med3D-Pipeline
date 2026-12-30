@@ -35,6 +35,7 @@ AIR_MAX_LATERAL_DISTANCE_MM = 40.0
 AIR_PROFILE_VERSION = "internal-cavity-v12-inner-skin"
 TS_QUALITY = "normal"
 HANSEG_CT = False  # Optional isolated head and neck segmentation worker.
+TS_BODY_CROP = False  # Preview for compatible multilabel inference only.
 HANSEG_BODY_CROP = False  # Opt in after comparing with full-volume results.
 TS_CPU_ONLY = False
 TS_GROUP_NAMES = ["Brain", "SpinalCord", "Thyroid", "Oesophagus", "Trachea"]

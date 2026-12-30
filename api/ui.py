@@ -408,7 +408,8 @@ class Panel(qt.QWidget):
                   "AIR_MAX_HU": "Air max HU", "AIR_OPENING_CLOSE_MM": "Air close (mm)",
                   "AIR_MIN_ISLAND_VOXELS": "Min air island", "MIN_ISLAND_VOXELS": "Common min island",
                   "HANSEG_CT": "Support model",
-                  "HANSEG_BODY_CROP": "Crop to Body (preview)",
+                  "HANSEG_BODY_CROP": "Support model Body crop (preview)",
+                  "TS_BODY_CROP": "TotalSegmentator Body crop (preview)",
                   "TS_CPU_ONLY": "CPU only",
                   "outer_body": "Outer body", "higher_order_resampling": "Higher-order resampling"}
         choices = {"target": ["Original CT", "Original CT (2.5 alias)", "1 mm interpolated", "0.5 mm interpolated"],
@@ -832,6 +833,8 @@ class Panel(qt.QWidget):
             segmentation = self.segmentation_for_3d()
             if segmentation is None:
                 raise RuntimeError("No completed segmentation is available for STL export.")
+            if not segmentation.CreateClosedSurfaceRepresentation():
+                raise RuntimeError("Could not build 3D surfaces for STL export.")
             ids = vtk.vtkStringArray()
             segmentation.GetSegmentation().GetSegmentIDs(ids)
             selected = [ids.GetValue(i) for i in range(ids.GetNumberOfValues())]
@@ -1556,6 +1559,7 @@ class Panel(qt.QWidget):
             if isinstance(values, dict) and "HANSEG_CT" in fields:
                 values.setdefault("HANSEG_CT", False)
                 values.setdefault("HANSEG_BODY_CROP", False)
+                values.setdefault("TS_BODY_CROP", False)
             if not isinstance(values, dict) or set(values) != set(fields):
                 raise ValueError("Settings fields do not match the current backend")
             for name, value in values.items():
@@ -1673,7 +1677,9 @@ class Panel(qt.QWidget):
         if display is None:
             self.update_3d_controls()
             return
-        segmentation.CreateClosedSurfaceRepresentation()
+        if not segmentation.CreateClosedSurfaceRepresentation():
+            self.report_error(RuntimeError("Could not build 3D surfaces from the segmentation."))
+            return
         display.SetVisibility(True)
         display.SetVisibility3D(True)
         manager = slicer.app.layoutManager()

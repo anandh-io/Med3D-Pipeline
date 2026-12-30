@@ -24,10 +24,20 @@ Pipeline combines existing AI models with custom processing scripts. **TotalSegm
 1. Import the CT series through Slicer’s **DICOM** module and load it into the scene.
 2. Open **Med3D Pipeline**. Select **Check deps** and install any missing dependencies. The first run may also download model weights.
 3. Choose **Segmentation / 3D model**, select the CT and the tasks you need, then click **Apply**.
-4. Inspect the labels in the slice views and check the 3D reconstruction.
+4. Inspect the labels in the slice views. Click **Show 3D** to build the surface preview when needed. STL export also builds surfaces automatically.
 5. Open **Export**, choose **Scene**, select a destination and click **Apply**. Use a coded case ID such as `HN_001` to save `HN_001.mrb`. Studio requires the `HN_` prefix.
 
 Choose **STLs** for individual 3D surfaces or **Dataset** for paired CT and label files. See the [dataset export guide](docs/DATASET_EXPORT.md) for the output layout.
+
+### Processing options
+
+Pipeline can run up to two independent predictions on a compatible NVIDIA GPU. It checks free GPU and system memory first. Set the environment variable **MED3D_GPU_WORKERS=1** before starting Slicer to run one prediction at a time. CPU inference remains available without CUDA. MOOSE runs separately. While another model runs, the pipeline can check completed outputs and assemble label masks. Final ownership still follows the configured priority order. Slicer reads back the stored labels for verification.
+
+Under **Advanced settings → Inference**, **TotalSegmentator Body crop (preview)** and **Support model Body crop (preview)** are independent and off by default. With both enabled, the models share one temporary CT for the run. This applies to the general and specialist TotalSegmentator tasks in Bone and Tissues. The outer Body calculation, MOOSE and standalone Air runs use the full CT.
+
+The crop retains all slices, original voxel spacing and a 30 mm margin around Body and any dense voxels outside the shell, excluding identified bed support. It expands to include unexpected tissue and uses the full CT if the shell is unreliable or less than 10% of the area would be saved. Predictions are checked and returned to the original CT grid. If an output is empty, fails the geometry or label checks, or touches an artificial edge, that model retries on the full CT.
+
+Cropping changes the context each model sees. Compare contours with full-volume results on representative scans before routine use, particularly for small and paired structures. A matching grid alone cannot establish contour equivalence.
 
 ### Optional Support model (HaN-Seg CT) for head and neck research
 
@@ -35,10 +45,7 @@ Use the [MIC-DKFZ model](https://huggingface.co/MIC-DKFZ/nnUNet_hanseg-ct) under
 
 1. Use the API built from this revision. Reload Pipeline and click **Check deps**. Select **Support model (optional)**. Choose **Use NVIDIA GPU** for a compatible NVIDIA driver, or leave it unchecked for CPU. Click **Install**. On a fresh Windows workstation the installer downloads a private Python 3.13 runtime, packages and the pinned weights under `%USERPROFILE%/.med3d`. The GPU download is several GB. You do not need a separate Python installation or a source checkout. Check deps verifies the installed worker and weights locally.
 2. Select **Tissues** and **Air + Trachea**, then enable **Advanced settings → Inference → Support model**. The option defaults to off. Switching it on creates a separate configuration. If you skip Tissues, the worker does not run.
-3. The worker runs locally before the main tissue queue. GPU inference uses system RAM to combine overlapping predictions. The popup counts completed patches and estimates the time left for that pass. Restoring labels and later tasks take additional time. **CPU only** requests CPU for this model too. The worker falls back to CPU if CUDA is unavailable or runs out of memory.
-   - **Crop to Body (preview)** is off by default. Enable it under **Support model** to use the existing Body skin outline across every slice. The temporary CT keeps all slices and a 30 mm margin in X and Y, clipped at the scan boundaries. The original CT and other models keep their full field of view.
-   - The worker uses the full CT if the shell is missing, inconsistent with the interior, leaves unexpected dense voxels outside the margin, or saves less than 10% of the area. If cropped labels touch a new edge or fail geometry or label validation, the worker retries on the full CT. Invalid full predictions stop the run. The console and the segmentation audit record the crop or fallback reason.
-   - Cropping changes the context the network sees. Compare cropped and full predictions on representative scans before routine use. Review individual structures, including small and paired structures. Matching output geometry alone cannot establish equivalent contours.
+3. The worker runs locally and can overlap with the general TotalSegmentator task when resources allow. GPU inference uses system RAM to combine overlapping predictions. The popup counts completed patches and estimates the time left for that pass. Restoring labels and later tasks take additional time. **CPU only** requests CPU for this model too. The worker falls back to CPU if CUDA is unavailable or runs out of memory.
 4. Review all contours and patient sides on the original CT before use. Check the parotids, carotid bifurcations, cochleae and optic chiasm carefully. The oral cavity is a composite region and cannot isolate the tongue or define a uniform simulation material. The segmentation node records decisions under `SolidBody.HaNSegReview`.
 5. Use a new dataset folder for HaN-Seg exports. Existing IDs 1–32 are reserved. IDs 33–38 are Glottis, Larynx_SG, Pituitary, Lips, BuccalMucosa and Cavity_Oral. A full-body export adds its other pipeline classes after those. Check `dataset.json` for the exact mapping.
 

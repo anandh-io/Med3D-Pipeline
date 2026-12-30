@@ -40,6 +40,7 @@ class QueueTests(unittest.TestCase):
         self.workers = [FakeWorker(), FakeWorker()]
         self.enterContext(patch.dict(os.environ, MED3D_GPU_WORKERS="2", MED3D_TS_WORKER="1"))
         self.enterContext(patch.object(ts_worker, "CPU_BUDGET", 20))
+        self.capacity = self.enterContext(patch.object(ts_worker, "parallel_capacity", return_value=True))
         self.cuda = self.enterContext(patch.object(ts_worker, "cuda_available", return_value=True))
         self.get = self.enterContext(patch.object(ts_worker, "get_worker",
             side_effect=lambda *args: self.workers[args[-1]]))
@@ -50,6 +51,39 @@ class QueueTests(unittest.TestCase):
     def take(self, queue, name, update=lambda msg: None):
         return queue.take(self.sl, "python", {"TotalSegmentator": "2.18.0"}, name,
                           lambda task, path: [task, path], update)
+
+    def test_low_memory_forces_serial_and_one_worker_setting_is_respected(self):
+        for memory, slots in ((False, "2"), (True, "1")):
+            self.capacity.return_value = memory
+            with patch.dict(os.environ, MED3D_GPU_WORKERS=slots), ts_worker.GPUQueue(self.tasks, self.run) as queue:
+                self.assertFalse(queue.enabled)
+                self.assertIsNone(self.take(queue, "total"))
+        self.get.assert_not_called()
+
+    def test_prefetch_only_one_during_support_and_refill_before_cpu_processing(self):
+        a, b = self.workers
+        with ts_worker.GPUQueue(self.tasks, self.run) as queue:
+            def prefetch():
+                queue.take(self.sl, "python", {"TotalSegmentator": "2.18.0"}, "total",
+                           lambda task, path: [task, path], lambda msg: None, prefetch=True)
+            self.capacity.return_value = False
+            prefetch()
+            self.get.assert_not_called()
+            self.capacity.return_value = True
+            prefetch()
+            prefetch()
+            self.assertEqual(a.tasks, ["total"])
+            self.assertFalse(b.busy)
+            a.complete()
+            self.assertEqual(self.take(queue, "total").name, "total")
+            self.assertEqual(a.tasks, ["total", "skull"])
+            self.assertEqual(b.tasks, ["vessels"])
+            a.complete()
+            b.complete()
+            queue.drain(self.sl, lambda msg: None)
+            self.assertFalse(queue.running)
+            self.assertEqual(self.take(queue, "skull").code, 0)
+            self.assertEqual(self.take(queue, "vessels").code, 0)
 
     def test_two_slots_and_ordered_consumption(self):
         a, b = self.workers

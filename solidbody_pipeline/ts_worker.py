@@ -116,6 +116,19 @@ def cuda_available():
         return False
 
 
+def parallel_capacity():
+    """Conservative admission check. Missing memory telemetry means serial execution."""
+    try:
+        import psutil
+        import torch
+        if psutil.virtual_memory().available < 16 * 1024**3:
+            return False
+        free, total = torch.cuda.mem_get_info()
+        return total >= 12 * 1024**3 and free >= 8 * 1024**3
+    except (ImportError, AttributeError, OSError, RuntimeError, AssertionError):
+        return False
+
+
 @dataclass
 class Job:
     name: str
@@ -141,7 +154,8 @@ class GPUQueue:
         self.enabled = (enabled and CPU_BUDGET >= 4 and bool(run_dir) and len(self.pending) > 1
                         and os.environ.get("MED3D_GPU_WORKERS", "2") == "2"
                         and os.environ.get("MED3D_TS_WORKER", "1") != "0"
-                        and cuda_available())
+                        and cuda_available() and parallel_capacity())
+        self.crop = None
         self.workers = []
         self.running = {}
         self.done = {}
@@ -174,7 +188,8 @@ class GPUQueue:
                 if not marker.exists():
                     raise BrokenPipeError("GPU inference process exited unexpectedly")
             job.code = worker.finish(marker)
-            job.ended = time.time()
+            # The caller may have spent time processing a different prediction.
+            job.ended = max(job.started, marker.stat().st_mtime)
             del self.running[worker]
             if job.code:
                 worker.close()
@@ -192,8 +207,24 @@ class GPUQueue:
                 self.pending.clear()
             self.done[job.name] = job
 
-    def take(self, slicer, python, versions, name, make_command, update):
-        """Return the requested result in pipeline order, or None for serial execution."""
+    def drain(self, slicer, update):
+        """Free GPU slots before an exclusive model or full-grid retry."""
+        while self.running:
+            getattr(update, "check_cancelled", lambda: None)()
+            try:
+                self._poll()
+            except (OSError, json.JSONDecodeError) as exc:
+                print("GPU queue interrupted, using serial inference: %s" % exc, flush=True)
+                self.stop()
+            if self.running:
+                slicer.app.processEvents()
+                time.sleep(0.15)
+
+    def take(self, slicer, python, versions, name, make_command, update, *, prefetch=False):
+        """Consume in order. During Support inference only one TS slot is available."""
+        if prefetch and (not self.enabled or self.workers or CPU_BUDGET < 16
+                         or not parallel_capacity()):
+            return None
         if name in self.done:
             return self.done.pop(name)
         if not self.enabled and not self.running:
@@ -220,10 +251,10 @@ class GPUQueue:
                 self._poll()
                 if not self.enabled and not self.running:
                     self.stop()
-                if name in self.done:
-                    return self.done.pop(name)
+                # Refill before returning, so CPU audits and mask assembly
+                # on the main thread can overlap the next prediction.
                 if self.enabled:
-                    for worker in self.workers:
+                    for worker in self.workers[:1 if prefetch else 2]:
                         if worker in self.running or not self.pending:
                             continue
                         task = self.pending.pop(0)
@@ -234,6 +265,10 @@ class GPUQueue:
                         print("Dispatching %s to GPU worker %d" % (task, self.workers.index(worker) + 1), flush=True)
                         worker.start(job.command, str(job.log))
                         self.running[worker] = job
+                if prefetch:
+                    return None
+                if name in self.done:
+                    return self.done.pop(name)
             except (OSError, json.JSONDecodeError) as exc:
                 print("GPU queue unavailable (%s). Returning to serial inference." % exc, flush=True)
                 self.stop()

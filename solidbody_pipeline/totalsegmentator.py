@@ -16,6 +16,7 @@ import numpy as np
 
 from .progress import TaskLogProgress, stop_process_tree
 from .ts_worker import get_worker, cuda_available
+from .hanseg import restore_crop
 from .parallel import ordered_map, CPU_BUDGET
 from .config import AI_TITLE, CONFIGURATION_IDENTITY, TOTAL_INDIVIDUAL_LABELS
 
@@ -328,6 +329,32 @@ def _task_command(python_slicer, total_segmentator, input_path, task_output_dir,
     return command
 
 
+def _versions():
+    return {name: _installed_version(name) for name in ("TotalSegmentator", "nnunetv2", "nibabel")}
+
+
+def _input_for(task, path, queue):
+    if queue is not None and queue.crop and task in _MULTILABEL_TASKS:
+        return str(queue.crop[0])
+    return path
+
+
+def prefetch_total(slicer, queue, quality, higher_order, update):
+    """Support has verified the CT export. Start one independent prediction."""
+    if not queue.enabled or queue.workers:
+        return
+    python, cli = _command_paths(slicer)
+    path = os.path.join(queue.run_dir, "input_ct.nii.gz")
+    def command(name, directory):
+        return _task_command(python, cli, _input_for(name, path, queue), directory,
+                             name, quality, False, higher_order)
+    queue.take(slicer, python, _versions(), "total", command, update, prefetch=True)
+
+
+class _CropRejected(ValueError):
+    """A crop-specific validation failure allows one fresh full-volume attempt."""
+
+
 def _run_cli_task(
     slicer, volume, task_name, quality, cpu, update_progress,
     task_output_dir, input_path, required_nonzero_labels=(),
@@ -342,11 +369,7 @@ def _run_cli_task(
         print("CUDA unavailable. Using serial CPU inference.", flush=True)
         cpu = True
     effective_device = "cpu" if cpu else "gpu"
-    versions = {
-        "TotalSegmentator": _installed_version("TotalSegmentator"),
-        "nnunetv2": _installed_version("nnunetv2"),
-        "nibabel": _installed_version("nibabel"),
-    }
+    versions = _versions()
     settings = {
         "quality": quality,
         "device": effective_device,
@@ -391,7 +414,7 @@ def _run_cli_task(
 
     log_path = os.path.join(task_output_dir, "totalsegmentator.log")
     def make_command(name, directory):
-        return _task_command(python_slicer, total_segmentator, input_path, directory,
+        return _task_command(python_slicer, total_segmentator, _input_for(name, input_path, queue), directory,
                              name, quality if name == task_name else "normal", cpu,
                              higher_order_resampling)
 
@@ -464,10 +487,24 @@ def _run_cli_task(
 
     update_progress("Checking %s output files and reference geometry..." % task_name)
     prediction = None
+    crop = queue.crop if multilabel and queue is not None else None
     if multilabel:
+        dims, affine = crop[1:3] if crop else (image_dimensions, reference_affine)
         audit, prediction = _audit_multilabel(
-            task_output_dir, task_name, expected_labels, image_dimensions, reference_affine
+            task_output_dir, task_name, expected_labels, dims, affine
         )
+        if crop and exit_code == 0:
+            audit["crop_xy"] = crop[3]
+            try:
+                if prediction is None or not prediction.data.any():
+                    raise ValueError("invalid or empty cropped prediction")
+                if set(required_nonzero_labels) & set(audit["zero_voxel"]):
+                    raise ValueError("a required label is empty")
+                data = restore_crop(prediction.data, image_dimensions, crop[3])
+                prediction = _MultilabelPrediction(data, prediction.codes)
+            except ValueError as exc:
+                audit["invalid"].append(str(exc))
+                audit["complete"] = False
     else:
         audit = _audit_output_directory(
             task_output_dir, expected_labels, image_dimensions, reference_affine,
@@ -527,6 +564,8 @@ def _run_cli_task(
             % (task_name, exit_code, log_tail)
         )
     if not audit["complete"] or audit["required_zero_voxel"]:
+        if crop:
+            raise _CropRejected("; ".join(audit["invalid"]))
         raise RuntimeError(
             "TotalSegmentator task '%s' returned incomplete output. "
             "Missing: %s. Invalid: %s. Required but empty: %s."
@@ -593,17 +632,26 @@ def run_total_task(
     )
     if set(required_labels) - set(labels_to_import):
         raise ValueError("Required nonempty labels must also be selected for import.")
-    with tempfile.TemporaryDirectory(prefix="Med3D_TS_", dir=run_dir) as task_dir:
-        input_path = os.path.join(run_dir or task_dir, "input_ct.nii.gz")
-        task_output_dir, audit = _run_cli_task(
-            slicer, volume, task_name, quality, cpu, update_progress,
-            task_dir, input_path, required_nonzero_labels=required_labels, queue=queue,
-            higher_order_resampling=higher_order_resampling,
-        )
-        return _import_prediction(
-            slicer, volume, task_name, task_output_dir, audit, update_progress,
-            labels_to_import, optional_teeth, subset_labels,
-        )
+    def attempt(active_queue):
+        with tempfile.TemporaryDirectory(prefix="Med3D_TS_", dir=run_dir) as task_dir:
+            input_path = os.path.join(run_dir or task_dir, "input_ct.nii.gz")
+            task_output_dir, audit = _run_cli_task(
+                slicer, volume, task_name, quality, cpu, update_progress,
+                task_dir, input_path, required_nonzero_labels=required_labels, queue=active_queue,
+                higher_order_resampling=higher_order_resampling,
+            )
+            return _import_prediction(
+                slicer, volume, task_name, task_output_dir, audit, update_progress,
+                labels_to_import, optional_teeth, subset_labels,
+            )
+
+    try:
+        return attempt(queue)
+    except _CropRejected as exc:
+        print(f"{task_name} Body crop rejected: {exc}. Retrying on full CT.", flush=True)
+        update_progress(f"Checking {task_name} on full CT...")
+        queue.drain(slicer, update_progress)
+    return attempt(None)
 
 
 def _import_prediction(

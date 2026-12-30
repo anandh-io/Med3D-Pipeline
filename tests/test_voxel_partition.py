@@ -31,6 +31,43 @@ class VoxelPartitionTests(unittest.TestCase):
                               list(reversed(self.masks)), self.priority,
                               self.interior, self.skin, fill_gaps=fill)
 
+    def test_staged_ownership_matches_direct_writes_including_empty_and_spill(self):
+        from solidbody_pipeline.partition import PendingMasks
+        original = {name: mask.copy() for name, mask in self.masks.items()}
+        expected = self.run_partition()
+        for budget in (0, 512):
+            live = {name: original[name].copy() for name in ("Body", "Support")}
+            writes = []
+            def write(name, mask):
+                writes.append(name)
+                live[name] = mask.copy()
+            staged = PendingMasks(self.skin.shape, live.__getitem__, write, budget)
+            for name, mask in original.items():
+                if name not in live:
+                    staged.stage(name, mask)
+                    self.np.testing.assert_array_equal(staged.read(name), mask)
+            report = self.partition(staged.read, staged.write, list(original), self.priority,
+                                    self.interior, self.skin, commit_pending=staged.flush)
+            self.assertEqual(expected, report)
+            self.assertFalse(staged.pending)
+            self.assertEqual(staged.remaining, budget)
+            for name in self.masks:
+                self.np.testing.assert_array_equal(live[name], self.masks[name])
+                if budget:
+                    self.assertLessEqual(writes.count(name), 1)
+
+    def test_staged_final_readback_rejects_data_loss(self):
+        from solidbody_pipeline.partition import PendingMasks
+        def write(name, mask):
+            self.masks[name] = mask.copy()
+            if name == "Brain":
+                self.masks[name].fill(False)
+        staged = PendingMasks(self.skin.shape, self.masks.__getitem__, write)
+        staged.stage("Brain", self.masks["Brain"])
+        with self.assertRaisesRegex(RuntimeError, "Stored segment differs"):
+            self.partition(staged.read, staged.write, list(self.masks), self.priority,
+                           self.interior, self.skin, fill_gaps=False, commit_pending=staged.flush)
+
     def test_priority_wins_independent_of_insertion_order_and_no_holes_remain(self):
         report = self.run_partition()
         self.assertTrue(self.masks["Bone"][2, 2, 2])

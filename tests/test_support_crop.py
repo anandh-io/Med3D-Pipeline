@@ -12,6 +12,9 @@ class SupportSettingsTests(unittest.TestCase):
     def test_resume_keys(self):
         cfg = backend_defaults()
         self.assertFalse(cfg.pop("HANSEG_BODY_CROP"))
+        self.assertFalse(cfg.pop("TS_BODY_CROP"))
+        self.assertEqual(configuration_hash(cfg), configuration_hash(dict(cfg, TS_BODY_CROP=False)))
+        self.assertNotEqual(configuration_hash(cfg), configuration_hash(dict(cfg, TS_BODY_CROP=True)))
         original = configuration_hash(cfg)
         self.assertEqual(configuration_hash(dict(cfg, HANSEG_BODY_CROP=True)), original)
         cfg["HANSEG_CT"] = True
@@ -50,7 +53,9 @@ class CropTests(unittest.TestCase):
         self.skin[-1, 69, 132] = True
         self.assertEqual(self.bounds(), ([36, 157, 25, 85], None))
         self.support.fill(False)
-        self.assertIsNone(self.bounds()[0])
+        self.assertEqual(self.bounds(), ([0, 157, 0, 85], None))
+        self.ct[-1, -1, -1] = 500
+        self.assertIn("10%", self.bounds()[1])
 
     def test_incomplete_invalid_or_ineffective(self):
         for bad in (None, self.skin[:-1], self.support):

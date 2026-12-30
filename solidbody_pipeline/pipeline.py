@@ -42,6 +42,7 @@ from .config import (
     HU_MIN,
     HANSEG_CT,
     HANSEG_BODY_CROP,
+    TS_BODY_CROP,
     INTERNAL_LABEL_NAMES,
     INTERNAL_MAPPING_VERSION,
     MANUAL_LABELS,
@@ -82,10 +83,10 @@ from .slicer_support import (
     validate_original_ct,
 )
 from .totalsegmentator import (
-    group_total_label, prediction_items, prediction_mask, prediction_masks, release_prediction, run_total_task,
+    prefetch_total, group_total_label, prediction_items, prediction_mask, prediction_masks, release_prediction, run_total_task,
 )
 from .progress import elapsed_text, PipelineCancellation
-from .partition import partition_voxels, reconcile_support
+from .partition import PendingMasks, partition_voxels, reconcile_support
 from .config import tasks
 from . import hanseg
 from .task_selection import bone_outputs, plan_tasks
@@ -101,12 +102,12 @@ def _brainstem_available():
     return has_valid_license_offline()[0] == "yes"
 
 
-def _brainstem_mask(slicer, volume, update_progress, higher_order_resampling, run_dir=None):
+def _brainstem_mask(slicer, volume, update_progress, higher_order_resampling, run_dir=None, queue=None):
     # brain_structures runs at normal resolution. Only import the brainstem ID.
     raw = run_total_task(
         slicer, volume, "brain_structures", ["brainstem"], update_progress,
         "normal", TS_CPU_ONLY, higher_order_resampling=higher_order_resampling,
-        required_nonzero_labels=(), run_dir=run_dir,
+        required_nonzero_labels=(), run_dir=run_dir, queue=queue,
     )
     try:
         return prediction_mask(slicer, volume, raw, "brainstem")
@@ -486,6 +487,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
     progressTimer.start()
 
     segmentation = existing_segmentation
+    staged_ids = []
     try:
         updateProgress("Reading the selected CT volume...")
         print("Pipeline target=%s; speed=%s; total quality=%s; body quality=%s; specialist head/neck tasks=normal."
@@ -564,7 +566,6 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             cut_plane_ras_y = (
                 float(saved_cut_plane) if saved_cut_plane else float("nan")
             )
-            segmentation.CreateClosedSurfaceRepresentation()
         else:
             updateProgress("Building the outer body mask...", stage=2, title="Outer body, smoothing and skin shell")
             ijk_to_ras = vtk.vtkMatrix4x4()
@@ -627,10 +628,6 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             slicer.util.updateSegmentBinaryLabelmapFromArray(removed_mask.astype(np.uint8), segmentation, removed_id, volume)
             segmentation.GetDisplayNode().SetSegmentVisibility(body_id, True)
             segmentation.GetDisplayNode().SetSegmentVisibility(removed_id, False)
-            if outer_body != 2:
-                segmentation.CreateClosedSurfaceRepresentation()
-            # Auto-v2 builds its display surface only after voxel cleanup/Hollow.
-            # Joint smoothing generates its own mesh independently.
 
         if not resume_body and not without_body:
             editor = slicer.modules.segmenteditor.widgetRepresentation().self().editor
@@ -724,7 +721,6 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             # connect only diagonally, so largest-island filtering can drop them.
 
             editor.setActiveEffectByName(None)
-            segmentation.CreateClosedSurfaceRepresentation()
             final_body = slicer.util.arrayFromSegmentBinaryLabelmap(
                 segmentation, body_id, volume
             ).astype(bool)
@@ -819,6 +815,25 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 "Body is ready for review.\n\nContinue to the remaining selected tasks, or Stop and keep this Body result?"):
             stop_remaining_tasks("body", include_task=True)
 
+        # Keep the CT and binary labelmaps authoritative. A live surface
+        # representation would force Slicer to remesh each mask as we write.
+        if any(task in run_tasks for task in ("bone", "tissues", "gtv", "air")):
+            segmentation.GetDisplayNode().SetVisibility3D(False)
+            if segmentation.GetSegmentation().ContainsRepresentation("Closed surface"):
+                segmentation.RemoveClosedSurfaceRepresentation()
+
+        def live_read(name):
+            sid = segmentation.GetSegmentation().GetSegmentIdBySegmentName(name)
+            return slicer.util.arrayFromSegmentBinaryLabelmap(segmentation, sid, volume).astype(bool, copy=False)
+
+        def live_write(name, mask):
+            sid = segmentation.GetSegmentation().GetSegmentIdBySegmentName(name)
+            if not sid:
+                raise RuntimeError("Missing output segment: " + name)
+            slicer.util.updateSegmentBinaryLabelmapFromArray(mask.astype(np.uint8), segmentation, sid, volume)
+
+        masks = PendingMasks(ct.shape, live_read, live_write)
+
         # Run internal-tissue extraction after Hollow and group the requested classes.
         # Pass speed explicitly to the extension; its visible radio-button state
         # does not override this API argument.
@@ -846,9 +861,10 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 segment_id = segments.AddEmptySegment(
                     segment_name, segment_name, SEGMENT_COLORS.get(segment_name, color)
                 )
-            slicer.util.updateSegmentBinaryLabelmapFromArray(
-                mask.astype(np.uint8), segmentation, segment_id, volume
-            )
+            if not segment_id:
+                raise RuntimeError("Could not create output segment: " + segment_name)
+            staged_ids.append(segment_id)
+            masks.stage(segment_name, mask)
             segmentation.GetDisplayNode().SetSegmentVisibility(segment_id, visible)
             return segment_id
 
@@ -867,16 +883,9 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             seg = segmentation.GetSegmentation()
             names = [seg.GetNthSegment(i).GetName() for i in range(seg.GetNumberOfSegments())]
 
-            def read_mask(name):
-                segment_id = seg.GetSegmentIdBySegmentName(name)
-                return slicer.util.arrayFromSegmentBinaryLabelmap(segmentation, segment_id, volume)
-
-            def write_mask(name, mask):
-                segment_id = seg.GetSegmentIdBySegmentName(name)
-                slicer.util.updateSegmentBinaryLabelmapFromArray(mask.astype(np.uint8), segmentation, segment_id, volume)
-
             report = partition_voxels(
-                read_mask, write_mask, names, priority, solid_body_mask, final_body,
+                masks.read, masks.write, names, priority, solid_body_mask, final_body,
+                commit_pending=masks.flush,
                 fill_gaps=fill_gaps, diagnostic_name=REMOVED_NAME, update=updateProgress,
                 air_minimum_size_voxels=AIR_MIN_ISLAND_VOXELS if fill_gaps or air_cleanup else 0,
                 minimum_island_voxels=MIN_ISLAND_VOXELS,
@@ -960,7 +969,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                     gc.collect()
 
                 if "tissues" in run_tasks and "Brainstem" in tissue_names:
-                    mask = _brainstem_mask(slicer, volume, updateProgress, higher_order_resampling, run_dir)
+                    mask = _brainstem_mask(slicer, volume, updateProgress, higher_order_resampling, run_dir, queue)
                     if not np.any(mask):
                         print("brain_structures returned an empty Brainstem mask for this CT.", flush=True)
                     _add_final_segment("Brainstem", mask, SEGMENT_COLORS["Brainstem"])
@@ -972,10 +981,9 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 if bone_id:
                     editor.setCurrentSegmentID(bone_id)
                 editor.setActiveEffectByName(None)
-                # Defer the full-volume ownership pass to the single final
-                # finalization step after all selected stages are complete.
+                # Do not advertise a resumable checkpoint while masks are staged.
                 segmentation.SetAttribute("SolidBody.InternalMappingVersion", INTERNAL_MAPPING_VERSION)
-                segmentation.SetAttribute("SolidBody.PipelineStage", "internal_complete")
+                segmentation.SetAttribute("SolidBody.PipelineStage", "internal_pending")
 
                 print("Selected inference outputs complete: %s." % ", ".join(task for task in ("bone", "tissues") if task in run_tasks))
                 print("Unsupported non-bone TotalSegmentator labels were excluded from the final label set.")
@@ -1025,9 +1033,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                     source_name = segmentation_object.GetSegment(source_id).GetName()
                     if source_name in task_outputs["air"]:
                         continue
-                    occupied_before_air |= slicer.util.arrayFromSegmentBinaryLabelmap(
-                        segmentation, source_id, volume
-                    ).astype(bool)
+                    occupied_before_air |= masks.read(source_name)
 
                 ijk_to_ras = vtk.vtkMatrix4x4()
                 volume.GetIJKToRASMatrix(ijk_to_ras)
@@ -1060,9 +1066,10 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         segmentation_object.RemoveSegment(previous)
                     segment_id = segmentation_object.AddEmptySegment(name, name, SEGMENT_COLORS[name])
                     candidate = trachea if name == TRACHEA_LABEL_NAME else air_mask & ~trachea
-                    slicer.util.updateSegmentBinaryLabelmapFromArray(
-                        candidate.astype(np.uint8), segmentation, segment_id, volume
-                    )
+                    if not segment_id:
+                        raise RuntimeError("Could not create output segment: " + name)
+                    staged_ids.append(segment_id)
+                    masks.stage(name, candidate)
                     segmentation.GetDisplayNode().SetSegmentVisibility(segment_id, True)
                 print(
                     "Air and Trachea candidates (CT <= %.1f HU plus TotalSegmentator trachea); opening close %.1f mm; contour clearance %.1f mm; superior-to-cutoff extent %.1f mm; left/right clearance %.1f mm; found %d candidate components (%d voxels retained)."
@@ -1070,11 +1077,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                        AIR_LENGTH_FROM_TOP_MM, AIR_LATERAL_MARGIN_MM, air_island_count, int(air_mask.sum()))
                 )
 
-                # Ownership verification and surface generation are deferred
-                # until the single finalization pass below.  Running them here
-                # and again after Air used to duplicate the most expensive
-                # full-volume CPU work without changing the resulting masks.
-                segmentation.SetAttribute("SolidBody.PipelineStage", "air_complete")
+                # Finalize candidates together after the Air checkpoint.
+                segmentation.SetAttribute("SolidBody.PipelineStage", "air_pending")
                 segmentation.SetAttribute("SolidBody.AirProfile", AIR_PROFILE_VERSION)
                 segmentation.SetAttribute("SolidBody.AirMinIslandVoxels", str(AIR_MIN_ISLAND_VOXELS))
             except Exception as air_error:
@@ -1092,9 +1096,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 occupied = np.zeros(ct.shape, dtype=bool)
                 for segment_index in range(segmentation_object.GetNumberOfSegments()):
                     source_id = segmentation_object.GetNthSegmentID(segment_index)
-                    occupied |= slicer.util.arrayFromSegmentBinaryLabelmap(
-                        segmentation, source_id, volume
-                    ).astype(bool)
+                    occupied |= masks.read(segmentation_object.GetSegment(source_id).GetName())
                 fat_mask = create_fat_mask(solid_body_mask, occupied)
                 fat_id = segmentation_object.AddEmptySegment(
                     FAT_LABEL_NAME, FAT_LABEL_NAME, SEGMENT_COLORS[FAT_LABEL_NAME]
@@ -1104,7 +1106,6 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 )
                 segmentation.GetDisplayNode().SetSegmentVisibility(fat_id, True)
                 enforce_voxel_ownership(fill_gaps=True)
-                segmentation.CreateClosedSurfaceRepresentation()
                 editor = slicer.modules.segmenteditor.widgetRepresentation().self().editor
                 editor.setSegmentationNode(segmentation)
                 editor.setSourceVolumeNode(volume)
@@ -1142,22 +1143,35 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             # TotalSegmentator fallback and does not require MOOSE.
             if BONE_TOOL == "skeleton":
                 assert_moose_available()
-            if HANSEG_CT and "tissues" in run_tasks:
-                # Finish this worker before starting the TotalSegmentator GPU queue.
-                hanseg_labels, hanseg_audit = hanseg.run(
-                    slicer, volume, run_dir, updateProgress, TS_CPU_ONLY or BONE_TOTALSEG_DEVICE == "cpu",
-                    crop=HANSEG_BODY_CROP, skin=final_body, interior=solid_body_mask,
-                    ct=ct, support=removed_mask)
-            seg = segmentation.GetSegmentation()
-            replace_names = ([] if "bone" not in run_tasks else sorted(task_outputs["bone"])) + ([] if "tissues" not in run_tasks else tissue_names)
-            for name in replace_names:
-                old_id = seg.GetSegmentIdBySegmentName(name)
-                if old_id:
-                    seg.RemoveSegment(old_id)
-            # These four models depend only on the validated CT. Keep the
-            # original consumption order and drain the queue before MOOSE.
-            with GPUQueue(("total", *SPECIALIST_TASKS), run_dir,
-                          enabled=not TS_CPU_ONLY and BONE_TOTALSEG_DEVICE == "gpu") as queue:
+            use_support = HANSEG_CT and "tissues" in run_tasks
+            prepared_crop = None
+            if TS_BODY_CROP or (use_support and HANSEG_BODY_CROP):
+                updateProgress("Checking Body coverage and the 30 mm margin...")
+                prepared_crop = hanseg.prepare_crop(run_dir, volume, ct, final_body, solid_body_mask, removed_mask)
+                if prepared_crop[0] is None:
+                    print("Adaptive Body crop using full CT: " + prepared_crop[1], flush=True)
+
+            jobs = ["total", *SPECIALIST_TASKS]
+            if "tissues" in run_tasks and "Brainstem" in tissue_names:
+                jobs.append("brain_structures")
+            cpu = TS_CPU_ONLY or BONE_TOTALSEG_DEVICE == "cpu"
+            with GPUQueue(jobs, run_dir, enabled=not cpu) as queue:
+                if TS_BODY_CROP:
+                    queue.crop = prepared_crop[0]
+                if use_support:
+                    def start_total():
+                        prefetch_total(slicer, queue, total_quality, higher_order_resampling, updateProgress)
+
+                    hanseg_labels, hanseg_audit = hanseg.run(
+                        slicer, volume, run_dir, updateProgress, cpu,
+                        crop=HANSEG_BODY_CROP, prepared_crop=prepared_crop,
+                        on_gpu=start_total if queue.enabled else None)
+                seg = segmentation.GetSegmentation()
+                replace_names = ([] if "bone" not in run_tasks else sorted(task_outputs["bone"])) + ([] if "tissues" not in run_tasks else tissue_names)
+                for name in replace_names:
+                    old_id = seg.GetSegmentIdBySegmentName(name)
+                    if old_id:
+                        seg.RemoveSegment(old_id)
                 add_totalsegmentator_labels(queue)
         if not extraction_state["failed"] and "air" in run_tasks:
             if confirm_checkpoint(
@@ -1171,19 +1185,14 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 seg = segmentation.GetSegmentation()
                 present = {seg.GetNthSegment(i).GetName() for i in range(seg.GetNumberOfSegments())}
 
-                def read_current(name):
-                    sid = seg.GetSegmentIdBySegmentName(name)
-                    return slicer.util.arrayFromSegmentBinaryLabelmap(segmentation, sid, volume).astype(bool)
-
                 def put_prediction(name, mask):
                     sid = seg.GetSegmentIdBySegmentName(name)
                     if sid:
-                        slicer.util.updateSegmentBinaryLabelmapFromArray(
-                            mask.astype(np.uint8), segmentation, sid, volume)
+                        masks.stage(name, mask)
                     elif not _add_final_segment(name, mask, SEGMENT_COLORS[name]):
                         raise RuntimeError("Could not create Support model segment " + name)
 
-                hanseg.integrate(hanseg_labels, hanseg_audit, read_current, put_prediction,
+                hanseg.integrate(hanseg_labels, hanseg_audit, masks.read, put_prediction,
                                  present, protected_names, solid_body_mask,
                                  (ct <= AIR_MAX_HU) | final_body, updateProgress)
                 del hanseg_labels
@@ -1235,9 +1244,11 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                     if not segments.GetSegmentIdBySegmentName(name):
                         if not segments.AddEmptySegment(name, name, SEGMENT_COLORS[name]):
                             raise RuntimeError("Could not create manual segment " + name)
-            surface_started = time.monotonic()
-            segmentation.CreateClosedSurfaceRepresentation()
-            print("Med3D Pipeline timing: final closed-surface generation took %.3f s" % (time.monotonic() - surface_started), flush=True)
+            if "air" in run_tasks:
+                segmentation.SetAttribute("SolidBody.PipelineStage", "air_complete")
+            elif "bone" in run_tasks or "tissues" in run_tasks:
+                segmentation.SetAttribute("SolidBody.PipelineStage", "internal_complete")
+            print("Med3D Pipeline: surfaces available on demand via Show 3D or STL export.", flush=True)
         extraction_state["air_skipped"] = "air" not in run_tasks
         extraction_state["fat_skipped"] = False
         not_run_tasks = [task for task in planned_run_tasks if task not in run_tasks]
@@ -1251,7 +1262,6 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
         if all_stages_finished and not partition_verified:
             try:
                 enforce_voxel_ownership(fill_gaps=False, air_cleanup="air" in run_tasks)
-                segmentation.CreateClosedSurfaceRepresentation()
             except Exception as partition_error:
                 extraction_state["failed"] = True
                 all_stages_finished = False
@@ -1278,15 +1288,6 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             # Reference-only means excluded from training, not impossible to view.
             # The general visibility eye still defaults off for Support.
             display_node.SetSegmentVisibility3D(support_id, True)
-            support_segment = segmentation.GetSegmentation().GetSegment(support_id)
-            surface = support_segment.GetRepresentation("Closed surface")
-            support_mask = slicer.util.arrayFromSegmentBinaryLabelmap(
-                segmentation, support_id, volume
-            ).astype(bool)
-            if support_mask.any() and (surface is None or surface.GetNumberOfPoints() == 0):
-                # Recover surfaces emptied by the previous reference-only policy.
-                segmentation.RemoveClosedSurfaceRepresentation()
-                segmentation.CreateClosedSurfaceRepresentation()
         slicer.app.processEvents()
         cancellation.check()
 
@@ -1305,6 +1306,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 completion_message += "\nStopped before %s; remaining selected tasks were not run." % stopped_before.title()
             completion_message += ("\nExclusive voxel ownership verified; no Body was generated." if without_body
                                    else "\nThe preserved shell and exclusive voxel ownership were verified.")
+            completion_message += "\nUse Show 3D to build the surface preview."
             if hanseg_audit is not None:
                 completion_message += "\nReview the Support model contours, including left/right orientation."
                 if hanseg_audit["warnings"]:
@@ -1313,9 +1315,19 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             slicer.util.infoDisplay(completion_message, "Segmentation Pipeline Complete")
 
     finally:
-        if HANSEG_CT and not transaction_success and existing_segmentation is None and segmentation is not None:
-            # Never leave an unverified new result available to export.
-            slicer.mrmlScene.RemoveNode(segmentation)
+        if not transaction_success and existing_segmentation is None and segmentation is not None:
+            if HANSEG_CT:
+                # Never leave an unverified Support model result available to export.
+                slicer.mrmlScene.RemoveNode(segmentation)
+            elif staged_ids:
+                # A failed or cancelled first pass must not look like a completed
+                # run with empty labels. Retain the verified Body checkpoint.
+                for sid in staged_ids:
+                    segmentation.GetSegmentation().RemoveSegment(sid)
+                segmentation.SetAttribute("SolidBody.VoxelPartitionAudit", None)
+                segmentation.SetAttribute("SolidBody.VoxelPartitionComplete", "false")
+                segmentation.SetAttribute("SolidBody.PipelineStage",
+                                          "partial_complete" if without_body else "hollow_complete")
         if rollback_node is not None and not transaction_success:
             existing_segmentation.Copy(rollback_node)
             existing_segmentation.SetAndObserveDisplayNodeID(rollback_display_id)

@@ -48,8 +48,28 @@ def saved_air(record, skin, interior, kind="mouth"):
 
 
 def locate_lips(labels, lip_code):
-    """One pass over the full prediction for both local proposals."""
-    return ndi.find_objects(labels, max_label=lip_code)
+    """Find a reliable landmark once, preserving separate upper and lower lips."""
+    box = ndi.find_objects(labels, max_label=lip_code)[lip_code - 1]
+    if box is None:
+        return None
+    # Never allocate a second full-size integer CT. Retain the existing
+    # truncation and dispersion guards on very large or clipped predictions.
+    if (any(s.start < 2 or s.stop > n - 2 for s, n in zip(box, labels.shape))
+            or np.prod([s.stop - s.start for s in box]) > 8_000_000):
+        return box
+    components, count = ndi.label(labels[box] == lip_code, structure=np.ones((3, 3, 3), bool))
+    if count == 1:
+        return box
+    sizes = np.bincount(components.ravel())[1:]
+    # Ignore fragments below 2.5% of the largest component only if
+    # together they account for at most 5% of the raw prediction.
+    small = sizes * 40 < sizes.max()
+    if not small.any() or sizes[small].sum() * 20 > sizes.sum():
+        return box
+    parts = [part for part, discard in zip(ndi.find_objects(components), small) if not discard]
+    return tuple(slice(offset.start + min(p[i].start for p in parts),
+                       offset.start + max(p[i].stop for p in parts))
+                 for i, offset in enumerate(box))
 
 
 def propose_closure(labels, lip_code, ct, skin, interior, support, ijk_to_ras, air_hu,
@@ -80,12 +100,9 @@ def propose_closure(labels, lip_code, ct, skin, interior, support, ijk_to_ras, a
     def view(array):
         return array.transpose(axes)[flip]
 
-    # find_objects does not allocate a full CT-sized mask per predicted ID.
     if kind not in ("nasal", "mouth"):
         raise ValueError("Unknown facial closure site")
-    if lip_bounds is None:
-        lip_bounds = locate_lips(labels, lip_code)
-    box = lip_bounds[lip_code - 1]
+    box = locate_lips(labels, lip_code) if lip_bounds is None else lip_bounds
     if box is None:
         return None, "no lip prediction"
     size = np.array(view(ct).shape)
@@ -97,6 +114,7 @@ def propose_closure(labels, lip_code, ct, skin, interior, support, ijk_to_ras, a
         return None, "lip prediction at scan boundary"
     if ((hi - lo) * spacing[axes] > (80, 60, 110)).any():
         return None, "lip prediction is too dispersed"
+    landmark_lo, landmark_hi = lo.copy(), hi.copy()
     if kind == "nasal":
         # Restrict detection to a central box just above the upper lip.
         # Include the last lip rows to verify the landmark against CT.
@@ -118,7 +136,10 @@ def propose_closure(labels, lip_code, ct, skin, interior, support, ijk_to_ras, a
     inside = view(interior)[roi]
     body = old | inside
     limit = min(float(air_hu), -150.0)
-    lip = (view(labels)[roi] == lip_code) & body & (image > -150)
+    lip = np.zeros_like(body)
+    bounds = tuple(slice(int(a), int(b)) for a, b in
+                   zip(np.maximum(0, landmark_lo - lo), landmark_hi - lo))
+    lip[bounds] = (view(labels)[roi][bounds] == lip_code) & body[bounds] & (image[bounds] > -150)
     if not lip.any():
         return None, "no tissue-supported lip margins"
 
@@ -130,9 +151,12 @@ def propose_closure(labels, lip_code, ct, skin, interior, support, ijk_to_ras, a
     anchors = (contact >= 0) & ((face - contact) * da <= 5) & surface & (face < old.shape[1]-1)
     below = False
     if kind == "nasal":
+        # Round the search box outwards but measure the landmark inside
+        # its 30 mm radius, excluding the guard pixels and fractional step.
+        lateral_mm = np.abs(np.arange(anchors.shape[1]) + lo[2] - mid) * dr
+        anchors[:, lateral_mm > 30] = False
         xs = np.flatnonzero(anchors.any(axis=0))
-        if (xs.size * dr < 8 or not anchors[lip_top].any()
-                or (xs[-1] - xs[0]) * dr > 60):
+        if xs.size * dr < 8 or not anchors[lip_top].any():
             return None, "uncertain upper lip reference"
         midline = (xs[0] + xs[-1]) / 2
         lip_front = np.median(face[anchors])
@@ -154,6 +178,16 @@ def propose_closure(labels, lip_code, ct, skin, interior, support, ijk_to_ras, a
         target, reason = _mouth_target(anchors, face, ds, da)
     if reason:
         return None, reason
+    # Fit stair steps inward only. Two passes let a steep rim taper to
+    # its neighbours without spanning a missing side wall.
+    original = target
+    for _ in range(2):
+        for axis, step in ((0, ds), (1, dr)):
+            slope = int(max(4, 2 * step) / da)
+            ceiling = ndi.minimum_filter1d(target, 3, axis=axis) + slope
+            target = np.maximum(face, np.minimum(target, ceiling))
+    if (original - target).max() * da > (10 if kind == "nasal" else 5):
+        return None, "opening extends beyond the supported margins"
     opening = target > face
     if not opening.any():
         return None, "no clear open gap between lip margins"
@@ -178,6 +212,17 @@ def propose_closure(labels, lip_code, ct, skin, interior, support, ijk_to_ras, a
 
     a = np.arange(body.shape[0 if below else 1])[None, :, None]
     added = (a > face[:, None, :]) & (a <= target[:, None, :])
+    if kind == "nasal" and not below:
+        # A projecting tip can hide the medial side of an entrance. Follow
+        # only connected CT air behind the local rim in the same axial rows.
+        span = 2 * int(np.floor(10 / dr)) + 1
+        rim = ndi.maximum_filter1d(np.where(opening, target, -1), span, axis=1)
+        behind = np.minimum(face, rim)
+        under_tip = ((a <= behind[:, None, :]) & (a > behind[:, None, :] - 32 / da)
+                     & ~body & (image <= limit))
+        extra = ndi.binary_propagation(added, mask=added | under_tip) & ~added
+        target = np.where(extra.any(axis=1), behind, target)
+        added |= extra
     if below:
         # A roof with neither existing skin nor tissue is unverified.
         roof = np.take_along_axis(image[::-1].swapaxes(0, 1), face[:, None, :], axis=1)[:, 0, :]
@@ -191,15 +236,24 @@ def propose_closure(labels, lip_code, ct, skin, interior, support, ijk_to_ras, a
     added |= enclosed
     if kind == "nasal" and added[:lip_top + 2].any():
         return None, "opening extends below nasal region"
-    if (not np.all(image[added] <= limit) or not np.any(image[added] <= -500)
+    # Smoothing can remove isolated edge voxels next to teeth or the
+    # nasal rim. Restore only a sparse single layer touching measured tissue.
+    # Limit recovery to 2% of the addition. These voxels are measured
+    # tissue and cannot be counted as virtual Body or cavity air.
+    neighbors = skin_neighborhood(spacing)
+    tissue = added & (image > -150)
+    if (tissue.sum() * 50 > added.sum()
+            or (tissue.any() and (tissue & ~ndi.binary_dilation(
+                old & (image > -150), structure=neighbors)).any())
+            or not np.all(image[added & ~tissue] <= limit) or not np.any(image[added] <= -500)
             or view(support)[roi][added].any()):
         return None, "proposed closure intersects tissue, support or uncertain air"
     # Match the original spacing-aware shell at steps on a sloping cap.
     # Release only former skin completely surrounded by the expanded body.
     expanded = body | added
-    neighbors = skin_neighborhood(spacing)
     eroded = ndi.binary_erosion(expanded, structure=neighbors)
-    virtual = added & ~eroded
+    rim_skin = added & ~eroded
+    virtual = rim_skin & ~tissue
     # A missed branch at a turn must not create a synthetic wall deep
     # inside the airway. Allow local steps at the one-layer sloped rim.
     cap = virtual[::-1].swapaxes(0, 1) if below else virtual
@@ -209,9 +263,9 @@ def propose_closure(labels, lip_code, ct, skin, interior, support, ijk_to_ras, a
     if ndi.label(virtual, structure=np.ones((3, 3, 3), bool))[1] != count:
         return None, "disconnected virtual boundary"
     released = old & ndi.binary_dilation(added, structure=neighbors) & eroded
-    new_skin = (old & ~released) | virtual
+    new_skin = (old & ~released) | rim_skin
     new_inside = expanded & ~new_skin
-    cavity_air = (new_inside & ~inside) & (image <= air_hu)
+    cavity_air = (new_inside & ~inside) & (image <= limit)
     if not cavity_air.any() or (not below and not released.any()):
         return None, "no usable air space behind the proposed closure"
     if np.any(ndi.binary_dilation(new_inside) & ~expanded & ndi.binary_dilation(added)):
@@ -227,7 +281,7 @@ def propose_closure(labels, lip_code, ct, skin, interior, support, ijk_to_ras, a
         return np.ascontiguousarray(mask[flip].transpose(np.argsort(axes)))
 
     # Tight bounds keep nasal and oral updates independent, including rollback.
-    change = native(virtual | released | added)
+    change = native(released | added)
     bounds = ndi.find_objects(change, max_label=1)[0]
     region = tuple(slice(r.start + b.start, r.start + b.stop) for r, b in zip(region, bounds))
     masks = (native(m)[bounds].copy() for m in (virtual, cavity_air, new_skin, new_inside))
@@ -242,11 +296,16 @@ def _mouth_target(anchors, face, ds, da):
     for r in np.flatnonzero(anchors.any(axis=0)):
         rows = np.flatnonzero(anchors[:, r])
         gaps = np.flatnonzero(np.diff(rows) > 1)
-        if len(gaps) > 1:
+        # A dropout in the prediction on a flat cheek is not an opening.
+        # Retain ambiguous *recesses* as a reason to stop for review.
+        margins = [(rows[g], rows[g+1]) for g in gaps]
+        margins = [(a, b) for a, b in margins
+                   if face[a+1:b, r].min() < min(face[a, r], face[b, r])]
+        if len(margins) > 1:
             return None, "ambiguous lip margins"
-        if not len(gaps):
+        if not margins:
             continue
-        lower, upper = rows[gaps[0]:gaps[0]+2]
+        lower, upper = margins[0]
         if (upper - lower - 1) * ds > 40 or abs(face[upper, r] - face[lower, r]) * da > 18:
             return None, "lip separation exceeds closure limits"
         sl = slice(lower+1, upper)

@@ -1306,6 +1306,11 @@ class Panel(qt.QWidget):
                 report.text = "Select or enter the main dataset folder first."
                 show_export_report(False, "Dataset export was not started.", report.text)
                 return
+            selected = segmentation.currentNode()
+            if selected is not None and selected.GetAttribute("SolidBody.ReferenceOnly"):
+                show_export_report(False, "Select the main segmentation.",
+                                   "Lips (reference) is a visual overlay for reviewing the mouth.")
+                return
             try:
                 dialog.setEnabled(False)
                 report.text = "Validating existing dataset…"
@@ -1556,10 +1561,11 @@ class Panel(qt.QWidget):
             if document.get("schema_version") != METADATA["schema_version"]:
                 raise ValueError("Settings use a different schema version")
             values = document["configuration"]
-            if isinstance(values, dict) and "HANSEG_CT" in fields:
-                values.setdefault("HANSEG_CT", False)
-                values.setdefault("HANSEG_BODY_CROP", False)
-                values.setdefault("TS_BODY_CROP", False)
+            if isinstance(values, dict):
+                # Older settings files may predate these Inference options.
+                for key in ("HANSEG_CT", "HANSEG_BODY_CROP", "TS_BODY_CROP"):
+                    if key in fields:
+                        values.setdefault(key, fields[key]["default"])
             if not isinstance(values, dict) or set(values) != set(fields):
                 raise ValueError("Settings fields do not match the current backend")
             for name, value in values.items():
@@ -1600,10 +1606,12 @@ class Panel(qt.QWidget):
 
     def segmentation_for_3d(self):
         if (self.output is not None and self.output.GetScene() == slicer.mrmlScene
-                and self.output.IsA("vtkMRMLSegmentationNode")):
+                and self.output.IsA("vtkMRMLSegmentationNode")
+                and not self.output.GetAttribute("SolidBody.ReferenceOnly")):
             return self.output
         segmentations = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")
-        return segmentations[-1] if segmentations else None
+        return next((node for node in reversed(segmentations)
+                     if not node.GetAttribute("SolidBody.ReferenceOnly")), None)
 
     def segmentation_display(self):
         segmentation = self.segmentation_for_3d()

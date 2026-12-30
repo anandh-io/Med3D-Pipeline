@@ -89,6 +89,40 @@ class MouthTests(unittest.TestCase):
         self.assertIsNone(patch)
         self.assertIn("shallow", reason)
 
+    def test_tiny_remote_components_do_not_disqualify_two_supported_lips(self):
+        expected, _ = self.patch()
+        self.labels[6, 12:14, 75:77] = 23
+        self.labels[26, 12, 76] = 23
+        raw = self.labels.copy()
+        actual, reason = self.patch()
+        self.assertIsNone(reason)
+        self.assertEqual(actual.record(), expected.record())
+        np.testing.assert_array_equal(self.labels, raw)
+        # A competing sizeable region must still require manual review.
+        self.labels[4:8, 12:17, 75:81] = 23
+        self.assertIn("dispersed", self.patch()[1])
+
+    def test_dropouts_on_flat_cheek_do_not_define_new_openings(self):
+        self.labels[8:11, 90:94, 35] = 23
+        self.labels[10, 90:94, 35] = 0
+        patch, reason = self.patch()
+        self.assertIsNone(reason)
+        self.assertEqual(patch.virtual.sum(), 100)
+        # Two real recesses on a profile still require review.
+        self.labels[8:10, 90:94, 50] = 23
+        self.skin[10, 90:94, 50] = False
+        self.inside[10, 90:94, 50] = False
+        self.assertIn("ambiguous", self.patch()[1])
+
+    def test_rim_tissue_is_never_air_or_synthetic_skin(self):
+        self.ct[14, 72, 45] = 300
+        patch, reason = self.patch()
+        self.assertIsNone(reason)
+        self.assertTrue((self.ct[patch.region][patch.air | patch.virtual] <= -150).all())
+        # Reject a band of excluded tissue even if adjacent to skin.
+        self.ct[13:18, 72, 40:60] = 300
+        self.assertIsNone(self.patch()[0])
+
     def test_native_axis_flips_and_permutation(self):
         _, body, core = self.updated()
         def transform(mask):

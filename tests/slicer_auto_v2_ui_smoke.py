@@ -12,6 +12,17 @@ try:
     class Host:
         pass
     panel = ns["create_panel"](Host())
+    inference = ("HANSEG_CT", "HANSEG_BODY_CROP", "TS_BODY_CROP")
+    assert all(panel.fields[name].checked for name in inference)
+    assert not panel.fields["TS_CPU_ONLY"].checked
+    saved = panel.values()
+    saved.update(dict.fromkeys(inference, False))
+    panel.set_values(saved)
+    assert not any(panel.values()[name] for name in inference)
+    panel.reset()
+    assert all(panel.values()[name] for name in inference)
+    assert panel.fields["HANSEG_BODY_CROP"].enabled
+    print("INFERENCE_DEFAULTS_AND_RESET_PASSED", flush=True)
     combo = panel.fields["outer_body"]
     assert [combo.itemText(i) for i in range(combo.count)] == ["Auto-v1", "Auto-v2", "Model-v1"]
     for index, mode in enumerate((0, 2, 1)):

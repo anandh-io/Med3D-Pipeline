@@ -34,9 +34,9 @@ AIR_LATERAL_MARGIN_MM = 0.0    # Optional lateral trimming, off with inward skin
 AIR_MAX_LATERAL_DISTANCE_MM = 40.0
 AIR_PROFILE_VERSION = "internal-cavity-v12-inner-skin"
 TS_QUALITY = "normal"
-HANSEG_CT = False  # Optional isolated head and neck segmentation worker.
-TS_BODY_CROP = False  # Preview for compatible multilabel inference only.
-HANSEG_BODY_CROP = False  # Opt in after comparing with full-volume results.
+HANSEG_CT = True  # Isolated Support model for Tissues. Requires Check deps setup.
+TS_BODY_CROP = True  # Adaptive crop for compatible multilabel inference.
+HANSEG_BODY_CROP = True  # Reuse the adaptive Body crop for the Support model.
 TS_CPU_ONLY = False
 TS_GROUP_NAMES = ["Brain", "SpinalCord", "Thyroid", "Oesophagus", "Trachea"]
 # ---------------------------------------------------------------------------

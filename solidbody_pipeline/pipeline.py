@@ -115,6 +115,40 @@ def _brainstem_mask(slicer, volume, update_progress, higher_order_resampling, ru
         release_prediction(slicer, raw)
 
 
+def _publish_lips_reference(segmentation, volume, packed, shape):
+    """Link the raw prediction as a separate overlay after ownership checks."""
+    role = "SolidBody.LipsReference"
+    previous = segmentation.GetNodeReference(role)
+    reference = None
+    try:
+        if packed.any():
+            reference = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLSegmentationNode", "Lips (reference)")
+            reference.SetAttribute("SolidBody.ReferenceOnly", "Lips")
+            reference.SetReferenceImageGeometryParameterFromVolumeNode(volume)
+            reference.SetAndObserveTransformNodeID(volume.GetTransformNodeID())
+            reference.CreateDefaultDisplayNodes()
+            sid = reference.GetSegmentation().AddEmptySegment("Lips", "Lips", (1., .08, .48))
+            mask = np.unpackbits(packed, count=int(np.prod(shape))).reshape(shape)
+            slicer.util.updateSegmentBinaryLabelmapFromArray(mask, reference, sid, volume)
+            if not np.array_equal(mask, slicer.util.arrayFromSegmentBinaryLabelmap(reference, sid, volume)):
+                raise RuntimeError("Lips reference does not match the Support model prediction.")
+            display = reference.GetDisplayNode()
+            display.SetVisibility3D(False)
+            display.SetOpacity2DFill(0.15)
+            display.SetOpacity2DOutline(1.)
+            display.SetVisibility2DOutline(True)
+        segmentation.SetNodeReferenceID(role, reference.GetID() if reference else None)
+    except Exception:
+        if reference is not None:
+            slicer.mrmlScene.RemoveNode(reference)
+        raise
+    if (previous is not None and previous.GetAttribute("SolidBody.ReferenceOnly") == "Lips"
+            and previous.GetSegmentation().GetNumberOfSegments() == 1
+            and previous.GetSegmentation().GetSegmentIdBySegmentName("Lips")):
+        slicer.mrmlScene.RemoveNode(previous)
+    return reference
+
+
 def _body_segment_id(segmentation):
     """Return the new Body segment or a legacy BodyShell for resume support."""
     return (segmentation.GetSegmentIdBySegmentName(BODY_NAME)
@@ -1289,6 +1323,8 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                 hanseg.integrate(hanseg_labels, hanseg_audit, masks.read, put_prediction,
                                  present, protected_names, solid_body_mask,
                                  (ct <= AIR_MAX_HU) | final_body, updateProgress)
+                # Retain only one bit per voxel until the main output is verified.
+                lips_reference = np.packbits(hanseg_labels == hanseg.CODES["Lips"])
                 del hanseg_labels
             _cleanup_orphan_segment_hierarchy_items(slicer)
             finalization_started = time.monotonic()
@@ -1412,6 +1448,10 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             completion_message += "\nUse Show 3D to build the surface preview."
             if hanseg_audit is not None:
                 completion_message += "\nReview the Support model contours, including left/right orientation."
+                if _publish_lips_reference(segmentation, volume, lips_reference, ct.shape) is not None:
+                    completion_message += "\nToggle Lips (reference) in Editor → Results / Data hierarchy."
+                else:
+                    completion_message += "\nThe Support model did not detect Lips."
                 if applied:
                     sites = " and ".join("nostrils" if site == "nasal" else "mouth" for site in applied)
                     completion_message += (f"\nVirtual closure applied at the {sites}. Review Body and Air "

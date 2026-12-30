@@ -11,8 +11,9 @@ from api.configuration import backend_defaults, configuration_hash, resolve_conf
 class SupportSettingsTests(unittest.TestCase):
     def test_resume_keys(self):
         cfg = backend_defaults()
-        self.assertFalse(cfg.pop("HANSEG_BODY_CROP"))
-        self.assertFalse(cfg.pop("TS_BODY_CROP"))
+        self.assertTrue(cfg.pop("HANSEG_BODY_CROP"))
+        self.assertTrue(cfg.pop("TS_BODY_CROP"))
+        cfg["HANSEG_CT"] = False
         self.assertEqual(configuration_hash(cfg), configuration_hash(dict(cfg, TS_BODY_CROP=False)))
         self.assertNotEqual(configuration_hash(cfg), configuration_hash(dict(cfg, TS_BODY_CROP=True)))
         original = configuration_hash(cfg)
@@ -20,7 +21,9 @@ class SupportSettingsTests(unittest.TestCase):
         cfg["HANSEG_CT"] = True
         old = configuration_hash(cfg)
         self.assertEqual(configuration_hash(dict(cfg, HANSEG_BODY_CROP=False)), old)
-        active = resolve_configuration({"configuration": {"HANSEG_CT": True, "HANSEG_BODY_CROP": True}})
+        active = resolve_configuration({"configuration": {"TS_BODY_CROP": False}})
+        self.assertFalse(active["TS_BODY_CROP"])
+        self.assertTrue(active["HANSEG_BODY_CROP"])
         self.assertNotEqual(configuration_hash(active), old)
 
 

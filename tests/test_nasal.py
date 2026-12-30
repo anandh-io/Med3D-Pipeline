@@ -68,6 +68,20 @@ class NasalTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no longer matches"):
             mouth.saved_air(record, skin, inside, "nasal")
 
+    def test_broad_lip_landmark_and_air_behind_a_projecting_tip(self):
+        self.labels[14:20, 103:107, 28:100] = 23
+        self.labels[5, 18, 25] = 23
+        # Narrow entrances partially obscured by a projecting medial rim.
+        for xs in (slice(60, 63), slice(65, 68)):
+            self.domain[24:28, 89:103, xs] = False
+        self.prepare()
+        self.matrix[0, 0] = 0.95  # 30 mm landmark radius is not an integer number of pixels.
+        _, skin, inside, air = self.updated()
+        self.assertTrue(air[25, 94, 61])
+        self.assertTrue(air[25, 94, 66])
+        self.assertFalse(air[:, :, 63:65].any())
+        self.assertFalse((skin | inside)[:, 107:, :].any())
+
     def test_lower_facing_entrances_are_closed_at_the_rim(self):
         self.domain[self.left] = self.domain[self.right] = True
         self.domain[24:33, 107:126, 46:82] = True

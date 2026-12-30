@@ -29,6 +29,7 @@ def run():
     support_labels[11:13, 90:94, 34:66] = 23
     support_labels[18:20, 90:94, 34:66] = 23
     support_labels[13:18, 78:90, 44:56] = 7
+    support_labels[8, 12:14, 15:17] = 23  # remote fleck is visible only in the raw overlay
     general = np.zeros_like(support_labels)
     general[7:12, 20:40, 20:40] = 1
 
@@ -40,6 +41,16 @@ def run():
         sid = node.GetSegmentation().GetSegmentIdBySegmentName(name)
         assert sid, name
         return slicer.util.arrayFromSegmentBinaryLabelmap(node, sid, ct).astype(bool)
+
+    def main_node():
+        nodes = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")
+        assert len(nodes) == 2
+        main, = [n for n in nodes if not n.GetAttribute("SolidBody.ReferenceOnly")]
+        reference = main.GetNodeReference("SolidBody.LipsReference")
+        assert reference and reference.GetAttribute("SolidBody.ReferenceOnly") == "Lips"
+        assert reference.GetDisplayNode().GetVisibility2DOutline()
+        np.testing.assert_array_equal(read(reference, "Lips"), support_labels == 23)
+        return main
 
     def check(node):
         assert not node.GetSegmentation().GetSegmentIdBySegmentName("Lips")
@@ -82,7 +93,7 @@ def run():
             patch.object(slicer.util, "infoDisplay"), \
             patch.object(slicer.util, "errorDisplay", side_effect=AssertionError):
         p.run_pipeline(outer_body=2)
-        node, = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")
+        node = main_node()
         check(node)
         # An Air-only update should reuse the virtual boundary, without inference.
         with patch.object(p, "tasks", ["air"]):
@@ -94,7 +105,7 @@ def run():
             assert slicer.util.saveScene(bundle)
             slicer.mrmlScene.Clear(0)
             assert slicer.util.loadScene(bundle)
-            node, = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")
+            node = main_node()
             ct, = [n for n in slicer.util.getNodesByClass("vtkMRMLScalarVolumeNode")
                    if n.GetName() == "SyntheticMouth"]
             check(node)
@@ -106,7 +117,7 @@ def run():
         model.return_value = (support_labels, {"actions": {}, "warnings": []})
         with patch.object(p, "AIR_LENGTH_FROM_TOP_MM", 8.0):
             p.run_pipeline(outer_body=2)
-        node, = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")
+        node = main_node()
         assert not node.GetAttribute("SolidBody.MouthClosure")
         assert not node.GetAttribute("SolidBody.NasalClosure")
         review = json.loads(node.GetAttribute("SolidBody.HaNSegReview"))["mouthClosure"]
@@ -118,6 +129,7 @@ def run():
         model.return_value = (support_labels, {"actions": {}, "warnings": []})
         with patch.object(p, "AIR_LENGTH_FROM_TOP_MM", 24.0):
             p.run_pipeline(outer_body=2)
+        assert main_node().GetID() == node.GetID()
         assert not node.GetAttribute("SolidBody.MouthClosure")
         assert node.GetAttribute("SolidBody.NasalClosure")
         assert read(node, "Body")[23:26, 93, 40:47].all()

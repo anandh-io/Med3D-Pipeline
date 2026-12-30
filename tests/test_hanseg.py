@@ -11,14 +11,15 @@ from api.configuration import backend_defaults, configuration_hash, resolve_conf
 class HaNSegConfigurationTests(unittest.TestCase):
     def test_disabled_preserves_original_key_and_bundle_includes_worker(self):
         defaults = backend_defaults()
-        self.assertIs(defaults["HANSEG_CT"], False)
+        self.assertIs(defaults["HANSEG_CT"], True)
         old = dict(defaults)
         old.pop("HANSEG_CT")
-        self.assertEqual(configuration_hash(defaults), configuration_hash(old))
-        self.assertNotEqual(configuration_hash({**old, "HANSEG_CT": True}), configuration_hash(old))
+        disabled = resolve_configuration({"configuration": {"HANSEG_CT": False}})
+        self.assertEqual(configuration_hash(disabled), configuration_hash(old))
+        self.assertNotEqual(configuration_hash(defaults), configuration_hash(old))
         with self.assertRaises(ConfigurationInvalid):
             resolve_configuration({"configuration": {"HANSEG_CT": "true"}})
-        script = build_configured_script({"HANSEG_CT": True})
+        script = build_configured_script({})
         tree = ast.parse(script)
         sources = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                        and n.targets[0].id == "_sources")
@@ -28,6 +29,9 @@ class HaNSegConfigurationTests(unittest.TestCase):
         config = {}
         exec(sources["config"], config)
         self.assertTrue(config["HANSEG_CT"])
+        self.assertTrue(config["HANSEG_BODY_CROP"])
+        self.assertTrue(config["TS_BODY_CROP"])
+        self.assertFalse(config["TS_CPU_ONLY"])
 
 
 class HaNSegTests(unittest.TestCase):

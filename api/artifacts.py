@@ -10,7 +10,7 @@ from .configuration import configuration_hash, resolve_configuration
 ROOT = Path(__file__).resolve().parents[1]
 PIPELINE_MODULES = (
     "config", "slicer_support", "progress", "parallel", "air_fat", "partition",
-    "hanseg", "ts_worker", "totalsegmentator", "moose", "body", "mouth", "bone", "task_selection", "rtstruct", "pipeline",
+    "hanseg", "ts_worker", "totalsegmentator", "moose", "body", "nasal", "mouth", "bone", "task_selection", "rtstruct", "pipeline",
 )
 PUBLIC_PARAMETERS = ("outer_body", "target", "speed", "higher_order_resampling")
 CT_MODULES = {"original": ("slicer_support",), "2.5": ("slicer_support",),

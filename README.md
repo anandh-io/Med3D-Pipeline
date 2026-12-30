@@ -51,13 +51,17 @@ Use the [MIC-DKFZ model](https://huggingface.co/MIC-DKFZ/nnUNet_hanseg-ct) under
 
 The carotid merge adds only adjacent voxels in slices with same-side agreement. It keeps the internal carotids separate. Parotids retain the original prediction when the masks have Dice below 0.5. This threshold is a review rule and requires validation on your data. Existing manual cochlea and optic chiasm segments are preserved. The normal Tissues replacement confirmation still applies to generated structures.
 
-### Virtual mouth closure
+### Virtual closure of the nostrils and mouth
 
-When Body, Tissues and Air run together with the Support model, the Air step uses the existing Lips prediction as a temporary reference. It looks for CT air between the upper and lower lip margins and bridges the opening with an inward voxel layer of Body. The CT is unchanged. Lips is omitted from the final segments. Check the sagittal and axial views before measuring air volume. The virtual boundary represents a modelling choice and must be distinguished from measured tissue when assigning simulation materials.
+Select **Body**, **Tissues** and **Air + Trachea** together. Enable **Support model** and leave **Inner skin** at one voxel with the default Air clearance. At the Air checkpoint, Continue checks the nostrils and mouth independently. The pipeline reuses the temporary Lips prediction, so there is no additional AI inference. It leaves the original CT unchanged.
 
-If the margins are uncertain, the CT is oblique, the skin has multiple layers, or the proposed closure conflicts with another label or Air clearance, the pipeline keeps Body unchanged and reports the reason. Selecting Air alone reuses a saved closure and never changes a protected Body. The completion message and the segmentation's **SolidBody.HaNSegReview** record the decision.
+- **Nostrils** — The pipeline searches just above the upper lip for two separate openings. It checks the shape of the rim and follows low-density air across neighbouring sections, looking from the front and, when necessary, from below. Each entrance gets its own virtual Body surface. The tissue between them stays in place.
+- **Mouth** — A clear gap between supported lip margins can receive a virtual Body surface. A shallow crease or uncertain lip prediction is left alone.
+- **Air** — Newly enclosed air that meets the HU and height settings joins the existing **Air** segment. No separate Lips or nasal label is created. Selecting Air alone reuses the saved boundary without changing Body.
 
-**SolidBody.MouthClosure** stores the location and exact virtual mask for a successful closure. Dataset exports also include the generated surface under **med3dpipeline.patients[case].mouthClosure** in dataset.json. The **boundsKJI** pairs give half-open ranges on the original CT grid. Decode **virtualBodyBits** with base64, zlib and NumPy unpackbits in that order and reshape in KJI order to the local box, dropping any padding bits. This records the generated boundary before subsequent manual edits.
+Check the completion message for skipped regions. A single uncertain nostril prevents closure of the pair. Protected Body, oblique images, incompatible clearance settings and conflicts with other labels also prevent automatic edits. The check is confined to the face and leaves the ears and neck alone. Review the axial, coronal and sagittal views before measuring volumes. A virtual closure is a modelling assumption. Distinguish it from measured tissue when assigning simulation materials.
+
+The segmentation stores review decisions in **SolidBody.HaNSegReview** and the generated masks in **SolidBody.MouthClosure** and **SolidBody.NasalClosure** when applied. Exported dataset.json records the virtual surfaces under **med3dpipeline.patients[case]** as **mouthClosure** and **nasalClosure**. The **boundsKJI** pairs give half-open ranges on the original CT grid. Decode **virtualBodyBits** with base64, zlib and NumPy unpackbits in that order and reshape in KJI order to the local box, dropping any padding bits. These masks record the generated surfaces before subsequent manual edits.
 
 ## Review and correct with Med3D Studio
 

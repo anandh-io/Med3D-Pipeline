@@ -73,18 +73,20 @@ class DatasetExportTests(unittest.TestCase):
                   "virtualBodyBits": pack_body_envelope(self.np.ones((1, 1, 1), bool))}
         self.segmentation.GetAttribute = lambda key: (
             json.dumps(dict(record, mouthAirBits="local-only"))
-            if key == "SolidBody.MouthClosure" else original(key))
+            if key in ("SolidBody.MouthClosure", "SolidBody.NasalClosure") else original(key))
         self.export()
         _, dataset, _ = dataset_paths(self.root, "HN_001")
 
         def metadata():
             return json.loads((dataset / "dataset.json").read_text())
 
-        self.assertEqual(metadata()["med3dpipeline"]["patients"]["HN_001"]["mouthClosure"], record)
+        for key in ("mouthClosure", "nasalClosure"):
+            self.assertEqual(metadata()["med3dpipeline"]["patients"]["HN_001"][key], record)
         self.assertNotIn("Lips", metadata()["labels"])
         self.segmentation.GetAttribute = original
         self.export(update=True)
-        self.assertNotIn("mouthClosure", metadata()["med3dpipeline"]["patients"]["HN_001"])
+        for key in ("mouthClosure", "nasalClosure"):
+            self.assertNotIn(key, metadata()["med3dpipeline"]["patients"]["HN_001"])
 
     def test_hanseg_export_and_legacy_isolation(self):
         from api.dataset_export import HANSEG_CLASSES, MANUAL_CLASSES, validate_mapping

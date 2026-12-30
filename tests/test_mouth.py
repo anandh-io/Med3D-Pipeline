@@ -79,6 +79,16 @@ class MouthTests(unittest.TestCase):
         self.assertTrue(skin[13, 90, 50])
         self.assertTrue(skin[17, 92, 50])
 
+    def test_shallow_crease_between_lips_needs_no_virtual_surface(self):
+        domain = self.skin | self.inside
+        domain[13:18, 72:92, 40:60] = True
+        self.ct = np.where(domain, 35, -1000).astype(np.int16)
+        self.skin = create_fixed_voxel_skin_shell(domain, spacing_xyz=(1, 1, 2.5))
+        self.inside = domain & ~self.skin
+        patch, reason = self.patch()
+        self.assertIsNone(patch)
+        self.assertIn("shallow", reason)
+
     def test_native_axis_flips_and_permutation(self):
         _, body, core = self.updated()
         def transform(mask):

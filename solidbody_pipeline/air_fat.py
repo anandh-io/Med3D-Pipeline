@@ -25,7 +25,7 @@ def _parallel_slices(volume, process):
     return result
 
 
-def remove_small_components(mask, minimum_voxels, trachea_mask=None, preserve=None):
+def remove_small_components(mask, minimum_voxels, trachea_mask=None, preserve=()):
     """Filter face-connected components without erasing a nonempty class."""
     if minimum_voxels <= 1:
         return mask, 0, 0
@@ -51,10 +51,8 @@ def remove_small_components(mask, minimum_voxels, trachea_mask=None, preserve=No
             if counts[1:].any() and not counts[keep].any():
                 keep[1 + counts[1:].argmax()] = True
 
-    if preserve is not None:
-        # Protect a confirmed oral pocket even when disconnected from the airway.
-        # Touch only components that survived priority and CT thresholding.
-        region, selected = preserve
+    # Retain confirmed oral and nasal pockets that survived ownership and HU clipping.
+    for region, selected in preserve:
         keep[np.unique(labels[region][selected])] = True
         keep[0] = False
     removed = ~keep[1:]
@@ -69,7 +67,7 @@ def remove_small_components(mask, minimum_voxels, trachea_mask=None, preserve=No
     return cleaned, int(removed.sum()), int(sizes[1:][removed].sum())
 
 
-def remove_small_air_islands(air_mask, minimum_voxels, trachea_mask=None, preserve=None):
+def remove_small_air_islands(air_mask, minimum_voxels, trachea_mask=None, preserve=()):
     """Apply the airway-specific cutoff with the same class protection."""
     if not isinstance(minimum_voxels, (int, np.integer)) or minimum_voxels < 0:
         raise ValueError("Air minimum island size must be a nonnegative integer.")

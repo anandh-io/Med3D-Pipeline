@@ -516,13 +516,15 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
         # Preserve the virtual surface separately from the training IDs. Only
         # copy the generated geometry fields, never arbitrary scene metadata.
         patient_record = tracking["patients"][patient]
-        patient_record.pop("mouthClosure", None)
-        closure = segmentation.GetAttribute("SolidBody.MouthClosure")
-        if closure and "Body" in included:
-            record = json.loads(closure)
-            patient_record["mouthClosure"] = {
-                key: record[key] for key in ("version", "boundsKJI", "virtualBodyVoxels", "virtualBodyBits")
-            }
+        for site in ("mouth", "nasal"):
+            field = site + "Closure"
+            patient_record.pop(field, None)
+            closure = segmentation.GetAttribute("SolidBody." + site.title() + "Closure")
+            if closure and "Body" in included:
+                record = json.loads(closure)
+                patient_record[field] = {
+                    key: record[key] for key in ("version", "boundsKJI", "virtualBodyVoxels", "virtualBodyBits")
+                }
         metadata_file = staging / "dataset.json"
         metadata_file.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         progress("Committing verified patient files…")

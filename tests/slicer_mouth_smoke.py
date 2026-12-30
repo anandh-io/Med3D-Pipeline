@@ -19,6 +19,8 @@ def run():
     domain = np.zeros((36, 112, 100), dtype=bool)
     domain[3:32, 8:94, 10:90] = True
     domain[13:18, 82:94, 44:56] = False
+    domain[23:26, 76:94, 40:47] = False
+    domain[23:26, 76:94, 53:60] = False
     image = np.where(domain, 20, -1000).astype(np.int16)
     image[7:12, 20:40, 20:40] = -950
     slicer.util.updateVolumeFromArray(ct, image)
@@ -56,6 +58,14 @@ def run():
         assert not air[:, 94:].any()
         assert record["virtualBodyVoxels"] == 60
         assert record["mouthAirVoxels"] == 660
+        nose = json.loads(node.GetAttribute("SolidBody.NasalClosure"))
+        assert nose["virtualBodyVoxels"] == 42 and nose["nasalAirVoxels"] == 714
+        area, nasal = p.mouth.saved_air(nose, skin, interior, "nasal")
+        assert air[area][nasal].all()
+        assert not air[23:26, 76:94, 47:53].any()
+        for xs in (slice(40, 47), slice(53, 60)):
+            assert skin[23:26, 93, xs].all()
+            assert air[23:26, 76:93, xs].all()
         np.testing.assert_array_equal(slicer.util.arrayFromVolume(ct), image)
 
     with patch.multiple(p, get_pipeline_ct=lambda *a, **kw: ct,
@@ -98,11 +108,31 @@ def run():
             p.run_pipeline(outer_body=2)
         node, = slicer.util.getNodesByClass("vtkMRMLSegmentationNode")
         assert not node.GetAttribute("SolidBody.MouthClosure")
+        assert not node.GetAttribute("SolidBody.NasalClosure")
         review = json.loads(node.GetAttribute("SolidBody.HaNSegReview"))["mouthClosure"]
         assert review["status"] == "skipped" and "Air settings" in review["reason"], review
         interior = p.unpack_body_envelope(node.GetAttribute("SolidBody.SolidEnvelope"), image.shape)
         np.testing.assert_array_equal(domain, read(node, "Body") | interior)
         assert not read(node, "Air")[13:18, 82:94, 44:56].any()
+        # A range covering only the nostrils keeps those closures and leaves the mouth alone.
+        model.return_value = (support_labels, {"actions": {}, "warnings": []})
+        with patch.object(p, "AIR_LENGTH_FROM_TOP_MM", 24.0):
+            p.run_pipeline(outer_body=2)
+        assert not node.GetAttribute("SolidBody.MouthClosure")
+        assert node.GetAttribute("SolidBody.NasalClosure")
+        assert read(node, "Body")[23:26, 93, 40:47].all()
+        assert not read(node, "Body")[13:18, 93, 44:56].any()
+        assert read(node, "Air")[23:26, 76:93, 40:47].all()
+        # A CT tissue obstruction on one side must reject the pair only.
+        image[24, 83, 56] = 50
+        slicer.util.updateVolumeFromArray(ct, image)
+        model.return_value = (support_labels, {"actions": {}, "warnings": []})
+        p.run_pipeline(outer_body=2)
+        assert node.GetAttribute("SolidBody.MouthClosure")
+        assert not node.GetAttribute("SolidBody.NasalClosure")
+        assert not read(node, "Body")[23:26, 93, 40:47].any()
+        assert read(node, "Air")[13:18, 82:93, 44:56].all()
+        np.testing.assert_array_equal(slicer.util.arrayFromVolume(ct), image)
 
 
 try:

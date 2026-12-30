@@ -15,20 +15,20 @@ FILES = {
 
 def verify(folder, prepare=False):
     if sys.prefix == sys.base_prefix or version("nnunetv2") != "2.9.2":
-        raise RuntimeError("HaN-Seg requires its dedicated nnunetv2 2.9.2 virtual environment.")
+        raise RuntimeError("Support model requires its dedicated nnunetv2 2.9.2 virtual environment.")
     for name, digest in FILES.items():
         path = folder / name
         if path.is_file() and sha256(path.read_bytes()).hexdigest() == digest:
             continue
         if not prepare:
-            raise RuntimeError("Missing or invalid HaN-Seg weights. Run Check deps to repair.")
+            raise RuntimeError("Missing or invalid Support model weights. Run Check deps to repair.")
         from urllib.request import urlopen
         url = (f"https://huggingface.co/MIC-DKFZ/nnUNet_hanseg-ct/resolve/{REVISION}/"
                f"Dataset702_HanSeg_ct/{VARIANT}/{name}")
         with urlopen(url, timeout=120) as response:
             data = response.read(70_000_000)
         if sha256(data).hexdigest() != digest:
-            raise RuntimeError("HaN-Seg checksum mismatch for " + name)
+            raise RuntimeError("Support model checksum mismatch for " + name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
 
@@ -37,7 +37,7 @@ def predict(folder, src, dst, device):
     import torch
     from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor
 
-    print("HaN-Seg inference on " + device, flush=True)
+    print("Support model inference on " + device, flush=True)
     predictor = nnUNetPredictor(device=torch.device(device), use_mirroring=False,
                                 perform_everything_on_device=device == "cuda", allow_tqdm=False)
     predictor.initialize_from_trained_model_folder(str(folder), use_folds=["all"],
@@ -61,9 +61,9 @@ def main():
         from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor
         for package, expected in (("torch", "2.11.0"), ("torchvision", "0.26.0")):
             if version(package).split("+")[0] != expected:
-                raise RuntimeError(f"HaN-Seg requires {package} {expected}.")
+                raise RuntimeError(f"Support model requires {package} {expected}.")
         device = "NVIDIA GPU" if torch.cuda.is_available() else "CPU"
-        print(f"HaN-Seg CT ready ({device}). nnU-Net 2.9.2 and model weights verified.")
+        print(f"Support model ready ({device}).")
         return
     src, output, mode = sys.argv[1:]
     dst = Path(output)

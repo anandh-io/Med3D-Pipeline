@@ -415,7 +415,7 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
         hanseg_scene = bool(segmentation.GetAttribute("SolidBody.HaNSegReview") or set(names).intersection(HANSEG_CLASSES))
         if new_dataset and hanseg_scene:
             if not carotids or "Trachea" not in names:
-                raise ValueError("Complete Tissues and Air + Trachea before exporting a HaN-Seg dataset.")
+                raise ValueError("Complete Tissues and Air + Trachea before exporting a dataset with the Support model.")
             order = HANSEG_FULL_ORDER if set(names) - set(HANSEG_ORDER) - {"GTV", "Support"} else HANSEG_ORDER
             labels.update({name: i for i, name in enumerate(order, 1)})
         elif new_dataset:
@@ -423,7 +423,7 @@ def export_dataset(root, patient, volume, segmentation, update=False, progress=l
                 if name not in names:
                     labels.pop(name, None)
         elif hanseg_scene != set(HANSEG_CLASSES).issubset(labels):
-            raise ValueError("This dataset uses a different HaN-Seg mapping. Select a new dataset folder.")
+            raise ValueError("This dataset uses a different Support model mapping. Select a new dataset folder.")
         if ("Oesophagus" in names) != ("Oesophagus" in labels):
             raise ValueError("This scene and dataset use different Oesophagus mappings. Select a new dataset folder.")
         if ("Trachea" in names) != ("Trachea" in labels):

@@ -1,4 +1,4 @@
-"""One-time HaN-Seg setup, called from Check deps or standalone Python."""
+"""One-time Support model setup, called from Check deps or standalone Python."""
 import argparse
 import os
 from pathlib import Path
@@ -24,7 +24,7 @@ def create_runtime(root, from_slicer):
         return
     # PythonSlicer is embedded. Use a disposable bootstrap tool and a private
     # CPython, without installing packages in Slicer or modifying the user's PATH.
-    print("Preparing private Python 3.13 for HaN-Seg...", flush=True)
+    print("Preparing the Python environment...", flush=True)
     with tempfile.TemporaryDirectory(prefix="med3d-bootstrap-") as tmp:
         subprocess.run([sys.executable, "-m", "pip", "--isolated", "install", "--no-input",
                         "--disable-pip-version-check", "--no-deps", "--only-binary=:all:",
@@ -37,7 +37,7 @@ def create_runtime(root, from_slicer):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Install the non-commercial HaN-Seg CT model locally.")
+    parser = argparse.ArgumentParser(description="Install the non-commercial Support model locally.")
     parser.add_argument("--cuda", action="store_true", help="Install PyTorch for NVIDIA CUDA 12.8")
     parser.add_argument("--check", action="store_true", help="Verify the existing environment offline")
     parser.add_argument("--slicer", action="store_true", help=argparse.SUPPRESS)
@@ -49,7 +49,7 @@ def main():
               Path(__file__).resolve().parents[1] / "solidbody_pipeline" / "hanseg_worker.py")
     if not (root / "pyvenv.cfg").is_file():
         if args.check:
-            parser.error("HaN-Seg CT is not installed.")
+            parser.error("Support model is not installed.")
         create_runtime(root, args.slicer)
     python = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     env = isolated_env()
@@ -69,7 +69,7 @@ def main():
         "torch==2.11.0+" + index, "torchvision==0.26.0+" + index)
     run(*pip, "install", "--progress-bar", "off", "nnunetv2==2.9.2", "torch==2.11.0", "torchvision==0.26.0")
     run(*pip, "check")
-    print("Preparing HaN-Seg model weights...", flush=True)
+    print("Preparing model weights...", flush=True)
     run(str(worker), "--prepare")
 
 

@@ -1178,7 +1178,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         slicer.util.updateSegmentBinaryLabelmapFromArray(
                             mask.astype(np.uint8), segmentation, sid, volume)
                     elif not _add_final_segment(name, mask, SEGMENT_COLORS[name]):
-                        raise RuntimeError("Could not create HaN-Seg segment " + name)
+                        raise RuntimeError("Could not create Support model segment " + name)
 
                 hanseg.integrate(hanseg_labels, hanseg_audit, read_current, put_prediction,
                                  present, protected_names, solid_body_mask,
@@ -1303,7 +1303,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
             completion_message += ("\nExclusive voxel ownership verified; no Body was generated." if without_body
                                    else "\nThe preserved shell and exclusive voxel ownership were verified.")
             if hanseg_audit is not None:
-                completion_message += "\nHaN-Seg CT drafts require review, including left/right orientation."
+                completion_message += "\nReview the Support model contours, including left/right orientation."
                 if hanseg_audit["warnings"]:
                     completion_message += "\nCheck: " + ", ".join(hanseg_audit["warnings"])
             transaction_success = True

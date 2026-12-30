@@ -29,12 +29,12 @@ Pipeline combines existing AI models with custom processing scripts. **TotalSegm
 
 Choose **STLs** for individual 3D surfaces or **Dataset** for paired CT and label files. See the [dataset export guide](docs/DATASET_EXPORT.md) for the output layout.
 
-### Optional HaN-Seg CT for head and neck research
+### Optional Support model (HaN-Seg CT) for head and neck research
 
 Use the [MIC-DKFZ model](https://huggingface.co/MIC-DKFZ/nnUNet_hanseg-ct) under its **CC BY-NC 4.0** licence. The model weights have separate terms from the suite code. Cite nnU-Net and the [HaN-Seg dataset](https://doi.org/10.1002/mp.16197) in research using these predictions.
 
-1. Use the API built from this revision. Reload Pipeline and click **Check deps**. Select **Install or repair HaN-Seg CT**. Choose **Use NVIDIA GPU** for a compatible NVIDIA driver, or leave it unchecked for CPU. Click **Install**. On a fresh Windows workstation the installer downloads a private Python 3.13 runtime, packages and the pinned weights under `%USERPROFILE%/.med3d`. The GPU download is several GB. You do not need a separate Python installation or a source checkout. Check deps verifies the installed worker locally and reports the available device.
-2. Select **Tissues** and **Air + Trachea**, then enable **Advanced settings → Inference → HaN-Seg CT (research)**. The option defaults to off. Switching it on creates a separate configuration. If you skip Tissues, the worker does not run.
+1. Use the API built from this revision. Reload Pipeline and click **Check deps**. Select **Support model (optional)**. Choose **Use NVIDIA GPU** for a compatible NVIDIA driver, or leave it unchecked for CPU. Click **Install**. On a fresh Windows workstation the installer downloads a private Python 3.13 runtime, packages and the pinned weights under `%USERPROFILE%/.med3d`. The GPU download is several GB. You do not need a separate Python installation or a source checkout. Check deps verifies the installed worker and weights locally.
+2. Select **Tissues** and **Air + Trachea**, then enable **Advanced settings → Inference → Support model**. The option defaults to off. Switching it on creates a separate configuration. If you skip Tissues, the worker does not run.
 3. The worker runs locally before the main tissue queue, with one prediction per CT. **CPU only** requests CPU for HaN-Seg too. The worker falls back to CPU when CUDA is unavailable or runs out of memory. Failed inference stops the run. Check the Slicer console and the completion dialog.
 4. Review all contours and patient sides on the original CT before use. Check the parotids, carotid bifurcations, cochleae and optic chiasm carefully. The oral cavity is a composite region and cannot isolate the tongue or define a uniform simulation material. The segmentation node records decisions under `SolidBody.HaNSegReview`.
 5. Use a new dataset folder for HaN-Seg exports. Existing IDs 1–32 are reserved. IDs 33–38 are Glottis, Larynx_SG, Pituitary, Lips, BuccalMucosa and Cavity_Oral. A full-body export adds its other pipeline classes after those. Check `dataset.json` for the exact mapping.

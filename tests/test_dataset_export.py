@@ -80,7 +80,7 @@ class DatasetExportTests(unittest.TestCase):
             self.assertEqual(label.flat[self.names.index(name)], mapping[name])
         self.export("HN_002")
         self.names = list(DATASET_CLASSES)
-        with self.assertRaisesRegex(ValueError, "HaN-Seg mapping"):
+        with self.assertRaisesRegex(ValueError, "Support model mapping"):
             self.export("HN_003")
 
     def test_neck_structures_have_distinct_training_ids(self):

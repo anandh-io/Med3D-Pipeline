@@ -56,7 +56,7 @@ _DEFINITIONS = {
     "AIR_OPENING_CLOSE_MM": ("number", "air", "Optional closing radius in mm when extra Air padding is enabled.", {}),
     "AIR_MIN_ISLAND_VOXELS": ("integer", "air", "Filter small connected regions in the combined airway while keeping each nonempty class. Zero disables the airway-specific filter.", {"minimum": 0}),
     "MIN_ISLAND_VOXELS": ("integer", "ownership", "Minimum island size for non-exempt segments. The last component is protected. Glands, named vessels, optic nerves and oesophagus are exempt. Zero disables this filter.", {"minimum": 0}),
-    "HANSEG_CT": ("boolean", "inference", "Use the isolated non-commercial HaN-Seg CT model during Tissues. Requires local setup and contour review.", {}),
+    "HANSEG_CT": ("boolean", "inference", "Use the Support model during Tissues. For non-commercial research only (CC BY-NC 4.0). Install via Check deps and review all contours.", {}),
     "TS_CPU_ONLY": ("boolean", "inference", "CPU-only flag for total inference; does not control specialists or AI body.", {}),
     "SEGMENTATION_NAME": ("string", "output", "Local output segmentation name prefix, not a filesystem path.", {}),
     "VOXEL_CLASS_PRIORITY": ("array", "ownership", "Every defined class exactly once, with Body first and Air last.", {"items": {"type": "string", "enum": _DEFAULTS["VOXEL_CLASS_PRIORITY"]}, "uniqueItems": True, "minItems": len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]), "maxItems": len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]), "prefixItems": [{"const": "Body"}] + [{} for _ in range(len(_DEFAULTS["VOXEL_CLASS_PRIORITY"]) - 2)] + [{"const": "Air"}]}),

@@ -56,7 +56,7 @@ class HaNSegTests(unittest.TestCase):
     def merge(self, protected=()):
         air = self.np.zeros(self.shape, dtype=bool)
         air[1, 2, 20] = True
-        self.h.integrate(self.data, self.audit, lambda name: self.masks[name].copy(),
+        return self.h.integrate(self.data, self.audit, lambda name: self.masks[name].copy(),
                          self.masks.__setitem__, set(self.masks), set(protected),
                          self.np.ones(self.shape, dtype=bool), air, lambda message: None)
 
@@ -87,7 +87,7 @@ class HaNSegTests(unittest.TestCase):
         self.assertEqual(report["outside_voxels"], 0)
         self.assertTrue(all(mask.sum() == 1 for mask in self.masks.values()))
 
-    def test_carotid_neighbour_only_and_parotid_fallback(self):
+    def test_carotid_union_excludes_internal_and_keeps_parotid_fallback(self):
         self.mask("CommonCarotidArtery_L", 4)
         self.mask("InternalCarotid_L", 3)
         self.mask("Parotid_R", 10)
@@ -96,9 +96,65 @@ class HaNSegTests(unittest.TestCase):
         self.data[1, 2, 9:11] = 28
         self.data[1, 2, 15:17] = 27
         self.merge()
-        self.assertEqual(self.np.flatnonzero(self.masks["CommonCarotidArtery_L"][1, 2]).tolist(), [4, 5])
+        self.assertEqual(self.np.flatnonzero(self.masks["CommonCarotidArtery_L"][1, 2]).tolist(), [2, 4, 5, 6, 7])
         self.assertEqual(self.masks["Parotid_R"].sum(), 2)
         self.assertTrue(self.masks["Parotid_L"][1, 2, 14])
+
+    def test_carotid_union_retains_both_sources_including_disconnected_slices(self):
+        for side, x, code in [("_L", 4, 1), ("_R", 14, 2)]:
+            self.mask("CommonCarotidArtery" + side, x)
+            self.masks["CommonCarotidArtery" + side][0, 2, x] = True
+            self.data[1, 2, x] = code  # overlap
+            self.data[1, 2, x + 3] = code  # separate region
+            self.data[3, 2, x] = code  # after a missing plane
+        originals = {name: mask.copy() for name, mask in self.masks.items()}
+        changes = self.merge()
+        for side, code in [("_L", 1), ("_R", 2)]:
+            name = "CommonCarotidArtery" + side
+            self.np.testing.assert_array_equal(self.masks[name], originals[name] | (self.data == code))
+        # Simulate a higher priority label claiming one added voxel.
+        self.masks["CommonCarotidArtery_L"][1, 2, 7] = False
+        self.h.record_carotid_output(self.audit, changes, self.masks.__getitem__)
+        for side in ("_L", "_R"):
+            info = self.audit["carotids"]["CommonCarotidArtery" + side]
+            self.assertEqual((info["originalSlices"], info["supportSlices"], info["finalSlices"]), (2, 2, 3))
+            self.assertEqual((info["overlapVoxels"], info["newSlices"], info["blockedVoxels"]), (1, 1, 0))
+            self.assertEqual((info["originalVoxels"], info["retainedOriginalVoxels"]), (2, 2))
+            self.assertEqual((info["candidateVoxels"], info["retainedVoxels"]), (2, 1 if side == "_L" else 2))
+
+    def test_no_overlap_still_merges_and_warns_without_filling_gap(self):
+        name = "CommonCarotidArtery_L"
+        self.mask(name, 3)
+        self.data[3, 2, 9] = 1
+        self.merge()
+        self.assertEqual(self.masks[name].sum(), 2)
+        self.assertTrue(self.masks[name][1, 2, 3] and self.masks[name][3, 2, 9])
+        self.assertTrue(any(name + " has no overlap" in w for w in self.audit["warnings"]))
+
+    def test_carotid_union_respects_ownership_and_protected_edits(self):
+        name = "CommonCarotidArtery_L"
+        self.mask(name, 2)
+        self.data[1, 2, 2:11] = 1
+        self.data[1, 2, 20] = 1  # air
+        for x, owner in enumerate(("InternalCarotid_L", "InternalJugular_R", "GTV",
+                                   "CommonCarotidArtery_R", "Manual", "Trachea"), 3):
+            self.mask(owner, x)
+        self.data[1, 2, 2] = 2  # support cannot take the opposite original
+        self.merge(["Manual"])
+        self.assertEqual(self.np.flatnonzero(self.masks[name][1, 2]).tolist(), [2, 9, 10])
+        self.assertEqual(self.np.flatnonzero(self.masks["CommonCarotidArtery_R"][1, 2]).tolist(), [6])
+        self.assertEqual(self.audit["carotids"][name]["blockedVoxels"], 7)
+        before = self.masks[name].copy()
+        self.data[0, 2, 1] = 1
+        self.merge([name])
+        self.np.testing.assert_array_equal(self.masks[name], before)
+
+    def test_absent_support_keeps_original(self):
+        name = "CommonCarotidArtery_R"
+        self.mask(name, 7)
+        original = self.masks[name].copy()
+        self.merge()
+        self.np.testing.assert_array_equal(self.masks[name], original)
 
     def test_manual_tumour_and_air_survive(self):
         self.mask("Cochlea_L", 3)

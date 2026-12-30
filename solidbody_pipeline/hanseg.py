@@ -305,38 +305,74 @@ def run(slicer, volume, run_dir, update, cpu, *, crop=False, skin=None, interior
                   "crop": {"requested": crop, "xyBounds": bounds, "fallback": reason}}
 
 
+def record_carotid_output(audit, candidates, read):
+    """Count each source separately in the final exclusive Slicer labelmaps."""
+    for name, (original, additions, original_planes) in candidates.items():
+        final = read(name)
+        planes = final.any(axis=(1, 2))
+        info = audit["carotids"][name]
+        info.update(finalSlices=int(planes.sum()), newSlices=int((planes & ~original_planes).sum()),
+                    retainedOriginalVoxels=int(np.count_nonzero(final.flat[original])),
+                    retainedVoxels=int(np.count_nonzero(final.flat[additions])))
+        print(f"{name} union: original {info['originalSlices']} slices, support {info['supportSlices']}, "
+              f"final {info['finalSlices']}, new {info['newSlices']}; retained "
+              f"{info['retainedOriginalVoxels']}/{original.size} original and "
+              f"{info['retainedVoxels']}/{additions.size} additional voxels.", flush=True)
+
+
 def integrate(data, audit, read, write, existing, protected, interior, air, update):
     """One mask at a time, before the regular exclusive-ownership pass."""
-    from scipy.ndimage import binary_dilation, generate_binary_structure
     blocked = ~interior.astype(bool, copy=False) | air
     for name in (set(protected) | {"GTV", "Air", "Trachea", "InternalCarotid_L",
                                     "InternalCarotid_R", "InternalJugular_L", "InternalJugular_R"}) & existing:
         if name not in ("Body", "BodyShell", "Support"):
             blocked |= read(name)
     actions = audit["actions"]
-    # Keep common carotids within one in-plane neighbour of same-side agreement.
-    footprint = generate_binary_structure(3, 1)
-    footprint[0] = footprint[2] = False
+    # Both original masks take precedence over either support prediction.
+    # Exclude shared voxels from the additions so they are counted only once.
     for side in ("_L", "_R"):
         name = "CommonCarotidArtery" + side
-        update("Reviewing Support model alignment for " + name)
+        if name in existing and name not in protected:
+            blocked |= read(name)
+    candidates = {}
+    for side in ("_L", "_R"):
+        name = "CommonCarotidArtery" + side
+        update("Combining TotalSegmentator and Support model for " + name)
         if name not in existing or name in protected:
             actions[name] = "skipped (no editable reference)"
             audit["warnings"].append(name + " missing or protected")
             continue
-        old = read(name).copy()
-        pred = data == CODES["A_Carotid" + side]
-        agreement = old & pred
-        if agreement.any():
-            extra = binary_dilation(agreement, structure=footprint) & pred & ~blocked & ~old
-            if extra.any():
-                old |= extra
-                write(name, old)
-            actions[name] = "added %d adjacent voxels" % int(extra.sum())
-        else:
-            actions[name] = "original kept (no agreement)"
-            audit["warnings"].append(name + " has no overlap")
-        blocked |= old
+
+        # Union on the CT grid. No overlap, continuity or slice-range gate.
+        # Keep only sparse coordinates for the post-ownership readback.
+        merged = read(name).copy()
+        original = np.flatnonzero(merged)
+        planes = merged.any(axis=(1, 2))
+        prediction = data == CODES["A_Carotid" + side]
+        support_planes = prediction.any(axis=(1, 2))
+        support_count = int(np.count_nonzero(prediction))
+        overlap = int(np.count_nonzero(prediction & merged))
+        prediction[blocked] = False
+        additions = np.flatnonzero(prediction)
+        if additions.size:
+            merged |= prediction
+            write(name, merged)
+            blocked |= prediction
+        if not support_count:
+            audit["warnings"].append(name + " missing from Support model")
+        elif not overlap:
+            audit["warnings"].append(name + " has no overlap between models. Review the union.")
+
+        audit.setdefault("carotids", {})[name] = {
+            "decision": "union", "originalSlices": int(planes.sum()),
+            "supportSlices": int(support_planes.sum()), "originalVoxels": int(original.size),
+            "supportVoxels": support_count, "overlapVoxels": overlap,
+            "blockedVoxels": support_count - overlap - int(additions.size),
+            "candidateVoxels": int(additions.size),
+        }
+        candidates[name] = (original, additions, planes)
+        actions[name] = f"union of both models, {additions.size} additional candidate voxels"
+        del merged, prediction
     for name in ("Parotid_L", "Parotid_R", *MANUAL, *NEW):
         update("Preparing Support model label " + name)
         if name in protected or (name in MANUAL and name in existing):
@@ -360,3 +396,4 @@ def integrate(data, audit, read, write, existing, protected, interior, air, upda
                 continue
         write(name, mask)
         actions[name] = "predicted"
+    return candidates

@@ -1392,9 +1392,9 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                     elif not _add_final_segment(name, mask, SEGMENT_COLORS[name]):
                         raise RuntimeError("Could not create Support model segment " + name)
 
-                hanseg.integrate(hanseg_labels, hanseg_audit, masks.read, put_prediction,
-                                 present, protected_names, solid_body_mask,
-                                 (ct <= AIR_MAX_HU) | final_body, updateProgress)
+                carotid_candidates = hanseg.integrate(
+                    hanseg_labels, hanseg_audit, masks.read, put_prediction,
+                    present, protected_names, solid_body_mask, (ct <= AIR_MAX_HU) | final_body, updateProgress)
                 lips = hanseg_labels == hanseg.CODES["Lips"]
                 segmentation.SetAttribute("SolidBody.LipsEnvelope", pack_body_envelope(lips) if lips.any() else None)
                 del lips, hanseg_labels
@@ -1443,6 +1443,7 @@ def _run_pipeline(outer_body, target, speed, higher_order_resampling, startup_pr
                         if not stored_air[region][expected_air].all():
                             raise RuntimeError(f"Confirmed {site} Air was lost during ownership verification.")
                     del stored_air
+                hanseg.record_carotid_output(hanseg_audit, carotid_candidates, live_read)
                 classes = json.loads(segmentation.GetAttribute("SolidBody.VoxelPartitionAudit"))["classes"]
                 for name, action in hanseg_audit["actions"].items():
                     if action == "predicted" and not classes.get(name, {}).get("voxels"):
